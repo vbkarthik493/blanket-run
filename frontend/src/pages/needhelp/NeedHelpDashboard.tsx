@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckSquare,
@@ -16,6 +16,8 @@ import { ShelterRequest } from '../../types';
 import { StatusLabel, WinterAtmosphere, toneForStatus } from '../../components/Brand';
 import { RoutePreviewMap } from '../../components/StylizedMap';
 import { Modal } from '../../components/Modal';
+import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
+import { distanceInKm, isValidGeoPoint } from '../../utils/location';
 
 export const NeedHelpDashboard: React.FC = () => {
   const { needHelpProfile, shelterRequests, hubs, setView, openDirections, pushToast } = useApp();
@@ -23,14 +25,47 @@ export const NeedHelpDashboard: React.FC = () => {
   const [mapOpen, setMapOpen] = useState(false);
   const [receiptReq, setReceiptReq] = useState<ShelterRequest | null>(null);
 
+  const profileLocationQuery = useMemo(() => ({
+    coordinates: needHelpProfile.locationCoordinates,
+    address: needHelpProfile.fullAddress,
+    area: needHelpProfile.area,
+    city: needHelpProfile.city,
+    state: needHelpProfile.state,
+    pinCode: needHelpProfile.pinCode,
+  }), [
+    needHelpProfile.locationCoordinates,
+    needHelpProfile.fullAddress,
+    needHelpProfile.area,
+    needHelpProfile.city,
+    needHelpProfile.state,
+    needHelpProfile.pinCode,
+  ]);
+  const { location: userLocation } = useResolvedLocation(profileLocationQuery, pushToast);
+  const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
   const myRequests = shelterRequests.filter((r) => r.isMine);
   const activeRequest = myRequests.find((request) => request.status !== 'Delivered');
-  const routeHub = hubs.find((hub) => hub.name.toLowerCase().includes('central library')) ?? hubs[0];
+  const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library')) ?? locatedHubs[0];
+  const requestCoordinates = activeRequest?.coordinates ?? userLocation?.coordinates;
+  const requestAddress = activeRequest
+    ? `${activeRequest.area}, ${activeRequest.city}, ${needHelpProfile.state}`
+    : needHelpProfile.fullAddress || `${needHelpProfile.area}, ${needHelpProfile.city}, ${needHelpProfile.state}`;
+  const nearbyHubs = useMemo(() => {
+    if (!isValidGeoPoint(userLocation?.coordinates)) return [];
+    return locatedHubs
+      .flatMap((hub) => {
+        if (!isValidGeoPoint(hub.coordinates)) return [];
+        return [{ hub, distanceKm: distanceInKm(userLocation.coordinates, hub.coordinates) }];
+      })
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [locatedHubs, userLocation]);
+  const routeDistance = isValidGeoPoint(routeHub?.coordinates) && isValidGeoPoint(requestCoordinates)
+    ? distanceInKm(routeHub.coordinates, requestCoordinates)
+    : undefined;
   const activeCount = myRequests.filter((r) => r.status !== 'Delivered').length;
   const totalItems = myRequests.reduce((a, r) => a + r.blanketsNeeded + r.jacketsNeeded, 0);
   const totalBlankets = myRequests.reduce((a, r) => a + r.blanketsNeeded, 0);
   const totalJackets = myRequests.reduce((a, r) => a + r.jacketsNeeded, 0);
-  const completedCount = myRequests.filter((r) => r.status === 'Delivered').length + 16;
+  const completedCount = myRequests.filter((r) => r.status === 'Delivered').length;
 
   const firstName = needHelpProfile.fullName.split(' ')[0] || 'Sarah';
 
@@ -243,14 +278,14 @@ export const NeedHelpDashboard: React.FC = () => {
                 </button>
               </div>
               <div className="space-y-3">
-                {hubs.slice(0, 2).map((h) => (
+                {nearbyHubs.slice(0, 2).map(({ hub: h, distanceKm }) => (
                   <div key={h.id} className="rounded-xl border border-[#EDE1D6] bg-[#FFFDFB] p-3.5">
                     <p className="text-[14px] font-bold text-[#152033]">
                       {h.name} · {h.city}
                     </p>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#4A5568] mt-1.5 tabular-nums">
                       <span className="inline-flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5 text-[#6B7280]" /> {h.distanceKm} km away
+                        <MapPin className="w-3.5 h-3.5 text-[#6B7280]" /> {distanceKm.toFixed(1)} km{h.coordinatesApproximate || userLocation?.approximate ? ' approx.' : ''} away
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Layers className="w-3.5 h-3.5 text-[#6B7280]" /> {h.blankets} Blankets available
@@ -259,11 +294,17 @@ export const NeedHelpDashboard: React.FC = () => {
                         <Shirt className="w-3.5 h-3.5 text-[#6B7280]" /> {h.jackets} Jackets available
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-[#6B7280]" /> Open {h.hours}
+                        <Clock className="w-3.5 h-3.5 text-[#6B7280]" /> {h.hours}
                       </span>
+                      <StatusLabel label={h.status} tone={toneForStatus(h.status)} />
                     </div>
                   </div>
                 ))}
+                {nearbyHubs.length === 0 && (
+                  <p className="text-sm text-[#6B7280] text-center py-5">
+                    Hub distances will appear when your profile location is available.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -391,25 +432,27 @@ export const NeedHelpDashboard: React.FC = () => {
         open={mapOpen}
         onClose={() => setMapOpen(false)}
         title="Incoming Delivery Route"
-        subtitle="Live dispatch preview from Central Library Hub to Danavaipeta."
+        subtitle={`Route preview from ${routeHub?.name || 'Central Library Hub'} to ${requestAddress}.`}
       >
         <RoutePreviewMap
           fromLabel="Central Library Hub"
-          toLabel="Danavaipeta, Rajahmundry"
+          toLabel={requestAddress}
           originCoordinates={routeHub?.coordinates}
-          destinationCoordinates={activeRequest?.coordinates ?? needHelpProfile.locationCoordinates}
+          destinationCoordinates={requestCoordinates}
           heightClass="h-56"
         />
-        <p className="text-xs text-[#6B7280] mt-3">
-          Estimated arrival today around 5:30 PM via Ravi Kumar (Vehicle #AP-05-8821).
-        </p>
+        {routeDistance !== undefined && (
+          <p className="text-xs text-[#6B7280] mt-3">
+            {routeDistance.toFixed(1)} km{routeHub?.coordinatesApproximate || userLocation?.approximate ? ' approx.' : ''} straight-line distance. Google Maps provides live travel directions.
+          </p>
+        )}
         <button
           type="button"
           onClick={() =>
             openDirections(
-              activeRequest ? `${activeRequest.area}, ${activeRequest.city}` : 'Danavaipeta, Rajahmundry',
+              requestAddress,
               routeHub?.name || 'Central Library Drop-Off',
-              activeRequest?.coordinates ?? needHelpProfile.locationCoordinates,
+              requestCoordinates,
               routeHub?.coordinates,
             )
           }

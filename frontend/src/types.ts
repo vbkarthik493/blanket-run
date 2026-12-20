@@ -73,6 +73,10 @@ export interface DonationRecord {
   donorId?: string;
   donorEmail?: string;
   createdBy?: string;
+  volunteerId?: string;
+  volunteerEmail?: string;
+  claimedBy?: string;
+  claimedAt?: string;
   date: string;
   itemType: 'Blankets' | 'Jackets' | 'Sleeping Bags';
   quantity: number;
@@ -104,7 +108,6 @@ export interface AvailablePickup {
   destinationCoordinates?: GeoPoint;
   pickupPin?: string;
   deliveryPin?: string;
-  distanceKm: number;
   estWeightKg: number;
   etaMins: number;
   priority: PriorityLevel;
@@ -113,6 +116,9 @@ export interface AvailablePickup {
 export interface VolunteerRoute {
   id: string;
   bundleId: string;
+  volunteerId?: string;
+  volunteerEmail?: string;
+  claimedBy?: string;
   itemsSummary: string;
   itemCount: number;
   itemType: 'Blankets' | 'Jackets' | 'Sleeping Bags';

@@ -9,25 +9,47 @@ import {
   Search,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { GeoPoint } from '../../types';
 import { StatusLabel, WinterAtmosphere } from '../../components/Brand';
 import { RouteGoogleMap } from '../../components/StylizedMap';
 import { LocationAutocomplete } from '../../components/LocationAutocomplete';
 import { CurrentLocationButton } from '../../components/CurrentLocationButton';
-import { distanceInKm } from '../../utils/location';
+import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
+import { getNearbyPickups } from '../../utils/nearbyPickups';
 
 export const VolunteerAvailablePickups: React.FC = () => {
-  const { pickups, volunteerProfile, claimPickup, setView, openDirections, pushToast } = useApp();
+  const { pickups, hubs, volunteerProfile, claimPickup, setView, openDirections, pushToast } = useApp();
   const [query, setQuery] = useState('');
-  const [searchCoordinates, setSearchCoordinates] = useState<GeoPoint | undefined>();
   const [cityFilter, setCityFilter] = useState('All Cities');
   const [itemFilter, setItemFilter] = useState('All Items');
   const [selectedId, setSelectedId] = useState<string>(pickups[0]?.id || '');
 
   const cities = useMemo(() => ['All Cities', ...Array.from(new Set(pickups.map((p) => p.hubCity)))], [pickups]);
 
+  const profileLocationQuery = useMemo(() => ({
+    coordinates: volunteerProfile.serviceLocationCoordinates,
+    address: volunteerProfile.serviceLocation,
+    area: volunteerProfile.area,
+    city: volunteerProfile.city,
+    state: volunteerProfile.state,
+    pinCode: volunteerProfile.pinCode,
+  }), [
+    volunteerProfile.serviceLocationCoordinates,
+    volunteerProfile.serviceLocation,
+    volunteerProfile.area,
+    volunteerProfile.city,
+    volunteerProfile.state,
+    volunteerProfile.pinCode,
+  ]);
+  const { location: volunteerLocation, setCurrentLocation } = useResolvedLocation(profileLocationQuery, pushToast);
+  const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
+  const distanceOrigin = volunteerLocation?.coordinates;
+  const nearbyPickups = useMemo(
+    () => getNearbyPickups(pickups, locatedHubs, distanceOrigin),
+    [pickups, locatedHubs, distanceOrigin],
+  );
+
   const filtered = useMemo(() => {
-    return pickups.filter((p) => {
+    return nearbyPickups.filter(({ pickup: p }) => {
       const matchCity = cityFilter === 'All Cities' || p.hubCity === cityFilter;
       const matchItem = itemFilter === 'All Items' || p.itemType === itemFilter;
       const q = query.trim().toLowerCase();
@@ -45,10 +67,9 @@ export const VolunteerAvailablePickups: React.FC = () => {
         locationTerms.some(matchesPickupLocation);
       return matchCity && matchItem && matchQuery;
     });
-  }, [pickups, query, cityFilter, itemFilter]);
+  }, [nearbyPickups, query, cityFilter, itemFilter]);
 
-  const selected = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null;
-  const distanceOrigin = searchCoordinates ?? volunteerProfile.serviceLocationCoordinates;
+  const selected = filtered.find(({ pickup }) => pickup.id === selectedId)?.pickup ?? filtered[0]?.pickup ?? null;
 
   return (
     <WinterAtmosphere>
@@ -70,16 +91,15 @@ export const VolunteerAvailablePickups: React.FC = () => {
                   value={query}
                   onChange={(value) => {
                     setQuery(value);
-                    setSearchCoordinates(undefined);
                   }}
-                  onSelect={(place) => setSearchCoordinates({ lat: place.lat, lng: place.lng })}
+                  onSelect={() => undefined}
                   placeholder="Search by bundle ID, item, or hub..."
                   className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2D6CB] bg-white text-[13px] focus:border-[#E85D2A] focus:outline-none"
                 />
               </div>
               <CurrentLocationButton
                 onLocate={(coordinates) => {
-                  setSearchCoordinates(coordinates);
+                  setCurrentLocation(coordinates);
                   pushToast('Current location found. Pickup distances are updated.');
                 }}
                 onError={(message) => pushToast(message, 'error')}
@@ -116,7 +136,11 @@ export const VolunteerAvailablePickups: React.FC = () => {
             <div className="space-y-3.5 max-h-[600px] overflow-y-auto warm-scroll pr-1.5">
               {filtered.length === 0 ? (
                 <div className="br-card p-10 text-center">
-                  <p className="text-sm font-bold text-[#152033]">No open bundles match your filters</p>
+                  <p className="text-sm font-bold text-[#152033]">
+                    {!distanceOrigin
+                      ? 'Set your profile address or enable location access to find pickups within 100 km.'
+                      : 'No open bundles within 100 km match your filters.'}
+                  </p>
                   <p className="text-xs text-[#6B7280] mt-1 mb-4">
                     Check your active deliveries in My Routes or reset filters.
                   </p>
@@ -129,7 +153,7 @@ export const VolunteerAvailablePickups: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                filtered.map((p) => {
+                filtered.map(({ pickup: p, distanceKm, approximate }) => {
                   const isSel = selected?.id === p.id;
                   return (
                     <div
@@ -158,9 +182,7 @@ export const VolunteerAvailablePickups: React.FC = () => {
                       <div className="mt-4 pt-3 border-t border-[#F4ECE4] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-[#4A5568] tabular-nums">
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5" /> Distance: {distanceOrigin && p.hubCoordinates
-                              ? distanceInKm(distanceOrigin, p.hubCoordinates).toFixed(1)
-                              : p.distanceKm} km away
+                            <MapPin className="w-3.5 h-3.5" /> Distance: {distanceKm.toFixed(1)} km{approximate || volunteerLocation?.approximate ? ' approx.' : ''} away
                           </span>
                           <span className="inline-flex items-center gap-1">
                             <Package className="w-3.5 h-3.5" /> Est. Weight: ~{p.estWeightKg} kg
@@ -185,9 +207,9 @@ export const VolunteerAvailablePickups: React.FC = () => {
                               if (route) {
                                 openDirections(
                                   `${p.hubName}, ${p.hubCity}`,
-                                  'My Location',
+                                  volunteerProfile.serviceLocation || `${volunteerProfile.area}, ${volunteerProfile.city}, ${volunteerProfile.state}`,
                                   p.hubCoordinates,
-                                  searchCoordinates ?? volunteerProfile.serviceLocationCoordinates,
+                                  distanceOrigin,
                                 );
                               }
                             }}

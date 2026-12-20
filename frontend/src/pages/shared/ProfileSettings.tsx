@@ -52,6 +52,8 @@ const ToggleSwitch: React.FC<{ checked: boolean; onChange: (val: boolean) => voi
 export const ProfileSettings: React.FC = () => {
   const {
     activeRole,
+    currentUser,
+    volunteerRoutes,
     volunteerProfile,
     donorProfile,
     needHelpProfile,
@@ -79,6 +81,20 @@ export const ProfileSettings: React.FC = () => {
   const [volDraft, setVolDraft] = useState(volunteerProfile);
   const [donorDraft, setDonorDraft] = useState(donorProfile);
   const [helpDraft, setHelpDraft] = useState(needHelpProfile);
+
+  const volunteerIdentityKeys = [
+    currentUser?.id,
+    currentUser?.email,
+    currentUser?.name,
+    volunteerProfile.id,
+    volunteerProfile.email,
+    volunteerProfile.fullName,
+  ].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim().toLowerCase());
+  const completedVolunteerRoutes = volunteerRoutes.filter((route) =>
+    route.status === 'Delivered'
+    && [route.volunteerId, route.volunteerEmail, route.claimedBy]
+      .some((value) => Boolean(value && volunteerIdentityKeys.includes(value.trim().toLowerCase()))),
+  ).length;
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -217,7 +233,7 @@ export const ProfileSettings: React.FC = () => {
                 </div>
               </div>
               <p className="text-[13px] text-[#4A5568] tabular-nums">
-                Joined {volDraft.joinedDate} · {volDraft.completedDeliveries} Deliveries Completed ·{' '}
+                Joined {volDraft.joinedDate} · {completedVolunteerRoutes} Deliveries Completed ·{' '}
                 {volDraft.rating} Rating
               </p>
             </div>

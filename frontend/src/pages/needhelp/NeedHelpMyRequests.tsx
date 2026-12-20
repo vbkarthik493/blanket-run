@@ -9,9 +9,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { StatusLabel, WinterAtmosphere, toneForStatus } from '../../components/Brand';
+import { RoutePreviewMap } from '../../components/StylizedMap';
+import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
+import { distanceInKm, isValidGeoPoint } from '../../utils/location';
 
 export const NeedHelpMyRequests: React.FC = () => {
-  const { shelterRequests, setView, openDirections } = useApp();
+  const { shelterRequests, needHelpProfile, hubs, setView, openDirections, pushToast } = useApp();
   const myRequests = useMemo(() => shelterRequests.filter((r) => r.isMine), [shelterRequests]);
 
   const [query, setQuery] = useState('');
@@ -29,6 +32,32 @@ export const NeedHelpMyRequests: React.FC = () => {
   }, [myRequests, query]);
 
   const selected = myRequests.find((r) => r.id === selectedId) ?? filtered[0] ?? myRequests[0];
+  const requestLocationQuery = useMemo(() => ({
+    coordinates: selected?.coordinates,
+    address: selected
+      ? `${selected.area}, ${selected.city}, ${needHelpProfile.state}, India`
+      : needHelpProfile.fullAddress,
+    area: selected?.area || needHelpProfile.area,
+    city: selected?.city || needHelpProfile.city,
+    state: needHelpProfile.state,
+    pinCode: needHelpProfile.pinCode,
+  }), [
+    selected?.coordinates,
+    selected?.area,
+    selected?.city,
+    needHelpProfile.state,
+    needHelpProfile.fullAddress,
+    needHelpProfile.area,
+    needHelpProfile.city,
+    needHelpProfile.pinCode,
+  ]);
+  const { location: requestLocation } = useResolvedLocation(requestLocationQuery, pushToast, false);
+  const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
+  const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library')) ?? locatedHubs[0];
+  const requestCoordinates = selected?.coordinates ?? requestLocation?.coordinates;
+  const routeDistance = isValidGeoPoint(routeHub?.coordinates) && isValidGeoPoint(requestCoordinates)
+    ? distanceInKm(routeHub.coordinates, requestCoordinates)
+    : undefined;
 
   const pendingCount = myRequests.filter(
     (r) => r.status === 'Pending' || r.status === 'Pickup Scheduled'
@@ -280,17 +309,41 @@ export const NeedHelpMyRequests: React.FC = () => {
                   </span>
                 </div>
                 {selected.status !== 'Pending' && (
-                  <button
-                    type="button"
-                    onClick={() => openDirections(
-                      `${selected.area}, ${selected.city}`,
-                      'Central Library Drop-Off',
-                      selected.coordinates,
+                  <>
+                    {routeHub && (
+                      <div className="mt-4 flex items-center justify-between gap-3">
+                        <span className="text-[12px] text-[#4A5568]">
+                          Collection hub: {routeHub.name}
+                        </span>
+                        <StatusLabel label={routeHub.status} tone={toneForStatus(routeHub.status)} />
+                      </div>
                     )}
-                    className="mt-4 w-full py-2.5 rounded-lg bg-[#152033] text-white text-[12.5px] font-semibold cursor-pointer"
-                  >
-                    Open Live Delivery Route
-                  </button>
+                    <RoutePreviewMap
+                      fromLabel={routeHub?.name || 'Central Library Drop-Off'}
+                      toLabel={`${selected.area}, ${selected.city}`}
+                      originCoordinates={routeHub?.coordinates}
+                      destinationCoordinates={requestCoordinates}
+                      compact
+                      heightClass="h-40"
+                    />
+                    {routeDistance !== undefined && (
+                      <p className="text-[11.5px] text-[#6B7280]">
+                        {routeDistance.toFixed(1)} km{routeHub?.coordinatesApproximate || requestLocation?.approximate ? ' approx.' : ''} straight-line distance
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openDirections(
+                        `${selected.area}, ${selected.city}`,
+                        routeHub?.name || 'Central Library Drop-Off',
+                        requestCoordinates,
+                        routeHub?.coordinates,
+                      )}
+                      className="mt-1 w-full py-2.5 rounded-lg bg-[#152033] text-white text-[12.5px] font-semibold cursor-pointer"
+                    >
+                      Open Live Delivery Route
+                    </button>
+                  </>
                 )}
               </div>
             </div>

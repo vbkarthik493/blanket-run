@@ -39,10 +39,10 @@ export const VolunteerShelterNeeds: React.FC = () => {
 
   const selected = shelterRequests.find((r) => r.id === selectedId) ?? filtered[0] ?? shelterRequests[0];
 
-  const activeCount = shelterRequests.filter((r) => r.status !== 'Delivered').length + 19;
-  const urgentCount = shelterRequests.filter((r) => r.priority === 'CRITICAL' || r.priority === 'HIGH').length + 3;
-  const totalBlankets = shelterRequests.reduce((a, r) => a + r.blanketsNeeded, 0) + 301;
-  const totalJackets = shelterRequests.reduce((a, r) => a + r.jacketsNeeded, 0) + 151;
+  const activeCount = shelterRequests.filter((r) => r.status !== 'Delivered').length;
+  const urgentCount = shelterRequests.filter((r) => r.priority === 'CRITICAL' || r.priority === 'HIGH').length;
+  const totalBlankets = shelterRequests.reduce((a, r) => a + r.blanketsNeeded, 0);
+  const totalJackets = shelterRequests.reduce((a, r) => a + r.jacketsNeeded, 0);
 
   const pctFulfilled = selected
     ? Math.round(

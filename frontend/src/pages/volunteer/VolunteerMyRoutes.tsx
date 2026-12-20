@@ -12,6 +12,8 @@ import { VolunteerRoute } from '../../types';
 import { StatusLabel, WinterAtmosphere, toneForStatus } from '../../components/Brand';
 import { RoutePreviewMap } from '../../components/StylizedMap';
 import { Modal } from '../../components/Modal';
+import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
+import { distanceInKm, isValidGeoPoint } from '../../utils/location';
 
 const PROGRESS_STEPS = [
   { title: 'Route Claimed', desc: 'Assigned to your active list' },
@@ -24,18 +26,71 @@ const PROGRESS_STEPS = [
 type PinVerificationStage = 'pickup' | 'delivery';
 
 export const VolunteerMyRoutes: React.FC = () => {
-  const { volunteerRoutes, volunteerProfile, advanceRouteStatus, setView, pushToast, openDirections } = useApp();
+  const {
+    currentUser,
+    volunteerRoutes,
+    volunteerProfile,
+    hubs,
+    shelterRequests,
+    advanceRouteStatus,
+    setView,
+    pushToast,
+    openDirections,
+  } = useApp();
 
-  const activeRoutes = volunteerRoutes.filter((r) => r.status !== 'Delivered');
-  const completedRoutes = volunteerRoutes.filter((r) => r.status === 'Delivered');
+  const identityKeys = [
+    currentUser?.id,
+    currentUser?.email,
+    currentUser?.name,
+    volunteerProfile.id,
+    volunteerProfile.email,
+    volunteerProfile.fullName,
+  ].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim().toLowerCase());
+  const myRoutes = volunteerRoutes.filter((route) =>
+    [route.volunteerId, route.volunteerEmail, route.claimedBy]
+      .some((value) => Boolean(value && identityKeys.includes(value.trim().toLowerCase()))),
+  );
+  const activeRoutes = myRoutes.filter((r) => r.status !== 'Delivered');
+  const completedRoutes = myRoutes.filter((r) => r.status === 'Delivered');
 
-  const [selectedId, setSelectedId] = useState<string>(activeRoutes[0]?.id || volunteerRoutes[0]?.id || '');
+  const profileLocationQuery = {
+    coordinates: volunteerProfile.serviceLocationCoordinates,
+    address: volunteerProfile.serviceLocation,
+    area: volunteerProfile.area,
+    city: volunteerProfile.city,
+    state: volunteerProfile.state,
+    pinCode: volunteerProfile.pinCode,
+  };
+  const { location: volunteerLocation } = useResolvedLocation(profileLocationQuery, pushToast);
+  const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
+
+  const [selectedId, setSelectedId] = useState<string>(activeRoutes[0]?.id || myRoutes[0]?.id || '');
   const [pinModalRoute, setPinModalRoute] = useState<VolunteerRoute | null>(null);
   const [enteredPin, setEnteredPin] = useState('');
   const [pinVerificationStage, setPinVerificationStage] = useState<PinVerificationStage>('delivery');
   const [pinError, setPinError] = useState('');
 
-  const selected = volunteerRoutes.find((r) => r.id === selectedId) ?? activeRoutes[0] ?? volunteerRoutes[0];
+  const selected = myRoutes.find((r) => r.id === selectedId) ?? activeRoutes[0] ?? myRoutes[0];
+  const selectedHub = selected
+    ? locatedHubs.find((hub) => hub.name.toLowerCase().includes(selected.hubName.toLowerCase())
+      || selected.hubName.toLowerCase().includes(hub.name.toLowerCase()))
+      ?? locatedHubs.find((hub) => hub.city.toLowerCase() === selected.hubCity.toLowerCase())
+    : undefined;
+  const selectedRequest = selected
+    ? shelterRequests.find((request) => request.id === selected.shelterRequestId)
+      ?? shelterRequests.find((request) =>
+        request.requesterName.toLowerCase() === selected.destinationShelter.toLowerCase()
+        && request.city.toLowerCase() === (selected.destinationCity || '').toLowerCase())
+    : undefined;
+  const selectedHubCoordinates = selected?.hubCoordinates ?? selectedHub?.coordinates;
+  const selectedDestinationCoordinates = selected?.destinationCoordinates ?? selectedRequest?.coordinates;
+  const selectedDistance = selected?.status === 'Claimed'
+    ? isValidGeoPoint(volunteerLocation?.coordinates) && isValidGeoPoint(selectedHubCoordinates)
+      ? distanceInKm(volunteerLocation.coordinates, selectedHubCoordinates)
+      : undefined
+    : isValidGeoPoint(selectedHubCoordinates) && isValidGeoPoint(selectedDestinationCoordinates)
+      ? distanceInKm(selectedHubCoordinates, selectedDestinationCoordinates)
+      : undefined;
 
   const awaitingCount = activeRoutes.filter((r) => r.status === 'Claimed').length;
   const inProgressCount = activeRoutes.filter((r) => r.status === 'Picked Up' || r.status === 'In Transit').length;
@@ -104,10 +159,10 @@ export const VolunteerMyRoutes: React.FC = () => {
         {/* 4 KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {[
-            { val: volunteerRoutes.length + 3, label: 'Total Routes', sub: 'Routes claimed by you', icon: <Route className="w-5 h-5 text-[#152033]" /> },
+            { val: myRoutes.length, label: 'Total Routes', sub: 'Routes claimed by you', icon: <Route className="w-5 h-5 text-[#152033]" /> },
             { val: awaitingCount, label: 'Awaiting Pickup', sub: 'Waiting for collection', icon: <Clock className="w-5 h-5 text-[#152033]" /> },
             { val: inProgressCount, label: 'In Progress', sub: 'Deliveries underway', icon: <Truck className="w-5 h-5 text-[#152033]" /> },
-            { val: completedRoutes.length + 2, label: 'Completed Deliveries', sub: 'Successfully delivered', icon: <CheckCircle2 className="w-5 h-5 text-[#152033]" /> },
+            { val: completedRoutes.length, label: 'Completed Deliveries', sub: 'Successfully delivered', icon: <CheckCircle2 className="w-5 h-5 text-[#152033]" /> },
           ].map((k) => (
             <div key={k.label} className="br-card p-5 flex items-center justify-between gap-3">
               <div>
@@ -136,7 +191,9 @@ export const VolunteerMyRoutes: React.FC = () => {
               <div className="space-y-3">
                 {activeRoutes.length === 0 ? (
                   <div className="text-center py-8 bg-[#FFF9F4] rounded-xl border border-[#EDE1D6]">
-                    <p className="text-sm font-semibold text-[#152033]">No active routes right now</p>
+                    <p className="text-sm font-semibold text-[#152033]">
+                      {myRoutes.length === 0 ? 'No claimed routes yet' : 'No active routes right now'}
+                    </p>
                     <button
                       type="button"
                       onClick={() => setView('volunteer-available-pickups')}
@@ -148,6 +205,13 @@ export const VolunteerMyRoutes: React.FC = () => {
                 ) : (
                   activeRoutes.map((r) => {
                     const isSel = selected?.id === r.id;
+                    const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes(r.hubName.toLowerCase())
+                      || r.hubName.toLowerCase().includes(hub.name.toLowerCase()))
+                      ?? locatedHubs.find((hub) => hub.city.toLowerCase() === r.hubCity.toLowerCase());
+                    const routeRequest = shelterRequests.find((request) => request.id === r.shelterRequestId)
+                      ?? shelterRequests.find((request) =>
+                        request.requesterName.toLowerCase() === r.destinationShelter.toLowerCase()
+                        && request.city.toLowerCase() === (r.destinationCity || '').toLowerCase());
                     return (
                       <div
                         key={r.id}
@@ -187,9 +251,9 @@ export const VolunteerMyRoutes: React.FC = () => {
                                   e.stopPropagation();
                                   openDirections(
                                     `${r.hubName}, ${r.hubCity}`,
-                                    'My Location',
-                                    r.hubCoordinates,
-                                    volunteerProfile.serviceLocationCoordinates,
+                                    volunteerProfile.serviceLocation || `${volunteerProfile.area}, ${volunteerProfile.city}, ${volunteerProfile.state}`,
+                                    r.hubCoordinates ?? routeHub?.coordinates,
+                                    volunteerLocation?.coordinates,
                                   );
                                   openPinVerification(r, 'pickup');
                                 }}
@@ -203,7 +267,12 @@ export const VolunteerMyRoutes: React.FC = () => {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  openDirections(r.destinationShelter, r.hubName, r.destinationCoordinates, r.hubCoordinates);
+                                  openDirections(
+                                    r.destinationShelter,
+                                    `${r.hubName}, ${r.hubCity}`,
+                                    r.destinationCoordinates ?? routeRequest?.coordinates,
+                                    r.hubCoordinates ?? routeHub?.coordinates,
+                                  );
                                   advanceRouteStatus(r.id, 'In Transit');
                                 }}
                                 className="px-3.5 py-2 rounded-lg bg-[#E85D2A] hover:bg-[#D14D1E] text-white text-[12px] font-semibold cursor-pointer whitespace-nowrap"
@@ -271,12 +340,19 @@ export const VolunteerMyRoutes: React.FC = () => {
                         <td className="py-3 pr-2 font-mono font-semibold text-[#152033]">{r.id}</td>
                         <td className="py-3 pr-2 font-mono text-[#4A5568]">{r.bundleId}</td>
                         <td className="py-3 pr-2 text-[#2D3748]">{r.destinationShelter}</td>
-                        <td className="py-3 pr-2 text-[#4A5568] whitespace-nowrap">{r.completedDate || 'Dec 15, 2026'}</td>
+                        <td className="py-3 pr-2 text-[#4A5568] whitespace-nowrap">{r.completedDate || '—'}</td>
                         <td className="py-3 text-right">
                           <StatusLabel label="Delivered" tone="green" />
                         </td>
                       </tr>
                     ))}
+                    {completedRoutes.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-5 text-center text-[#6B7280]">
+                          No completed routes yet.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -308,11 +384,16 @@ export const VolunteerMyRoutes: React.FC = () => {
                   <RoutePreviewMap
                     fromLabel={selected.hubName.replace(' Drop-Off', '')}
                     toLabel={selected.destinationShelter}
-                    originCoordinates={selected.hubCoordinates}
-                    destinationCoordinates={selected.destinationCoordinates}
+                    originCoordinates={selectedHubCoordinates}
+                    destinationCoordinates={selectedDestinationCoordinates}
                     compact
                     heightClass="h-32"
                   />
+                  {selectedDistance !== undefined && (
+                    <p className="text-[11.5px] text-[#6B7280]">
+                      {selectedDistance.toFixed(1)} km{selectedHub?.coordinatesApproximate || volunteerLocation?.approximate ? ' approx.' : ''} straight-line distance
+                    </p>
+                  )}
                   {selected.status !== 'Delivered' && (
                     <button
                       type="button"
@@ -322,17 +403,17 @@ export const VolunteerMyRoutes: React.FC = () => {
                         } else if (selected.status === 'Claimed') {
                           openDirections(
                             `${selected.hubName}, ${selected.hubCity}`,
-                            'My Location',
-                            selected.hubCoordinates,
-                            volunteerProfile.serviceLocationCoordinates,
+                            volunteerProfile.serviceLocation || `${volunteerProfile.area}, ${volunteerProfile.city}, ${volunteerProfile.state}`,
+                            selectedHubCoordinates,
+                            volunteerLocation?.coordinates,
                           );
                           openPinVerification(selected, 'pickup');
                         } else {
                           openDirections(
                             selected.destinationShelter,
-                            selected.hubName,
-                            selected.destinationCoordinates,
-                            selected.hubCoordinates,
+                            `${selected.hubName}, ${selected.hubCity}`,
+                            selectedDestinationCoordinates,
+                            selectedHubCoordinates,
                           );
                           advanceRouteStatus(selected.id, 'In Transit');
                         }

@@ -13,14 +13,14 @@ const headers = {
 export const handler = async (event) => {
   try {
     const body = typeof event.body === "string" ? JSON.parse(event.body) : event;
-    const { bundleId, volunteerEmail, quantity = 1 } = body;
+    const { bundleId, volunteerId, volunteerEmail, quantity = 1 } = body;
 
-    if (!bundleId || !volunteerEmail) {
+    if (!bundleId || !volunteerId || !volunteerEmail) {
       return {
         statusCode: 400,
         headers,
         body: JSON.stringify({
-          error: "bundleId and volunteerEmail are required",
+          error: "bundleId, volunteerId, and volunteerEmail are required",
         }),
       };
     }
@@ -43,7 +43,7 @@ export const handler = async (event) => {
         TableName: TABLE_NAME,
         Key: { bundleId },
         UpdateExpression:
-          "SET #status = :claimedStatus, claimedBy = :volunteerEmail, claimedAt = :now, updatedAt = :now, timeline = list_append(if_not_exists(timeline, :emptyList), :newEvent)",
+          "SET #status = :claimedStatus, volunteerId = :volunteerId, volunteerEmail = :volunteerEmail, claimedBy = :volunteerEmail, claimedAt = :now, updatedAt = :now, timeline = list_append(if_not_exists(timeline, :emptyList), :newEvent)",
         ConditionExpression:
           "attribute_exists(bundleId) AND quantity >= :reqQty AND (attribute_not_exists(donorEmail) OR donorEmail <> :volunteerEmail) AND (#status = :available OR (#status = :claimedStatus AND claimedAt < :expiryCutoff))",
         ExpressionAttributeNames: { "#status": "status" },
@@ -51,6 +51,7 @@ export const handler = async (event) => {
           ":reqQty": reqQty,
           ":claimedStatus": "CLAIMED",
           ":available": "AVAILABLE",
+          ":volunteerId": String(volunteerId).trim(),
           ":volunteerEmail": email,
           ":now": nowIso,
           ":expiryCutoff": expiryCutoffIso,

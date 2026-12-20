@@ -67,6 +67,72 @@ function responsePin(response: unknown, ...keys: string[]): string | undefined {
   return readPin(...records.flatMap((record) => keys.map((key) => record[key])));
 }
 
+function mergeClaimedVolunteerRoutes(
+  existingRoutes: VolunteerRoute[],
+  bundles: Record<string, any>[],
+  donations: DonationRecord[],
+): VolunteerRoute[] {
+  const routesByBundle = new Map(existingRoutes.map((route) => [route.bundleId, route]));
+  const donationsById = new Map(donations.map((donation) => [donation.id, donation]));
+
+  for (const bundle of bundles) {
+    const bundleId = String(bundle.bundleId || '');
+    const donation = donationsById.get(bundleId);
+    if (!bundleId || !donation) continue;
+
+    const rawStatus = String(bundle.effectiveStatus || bundle.status || '')
+      .toUpperCase()
+      .replace(/[_-]+/g, ' ');
+    const status: VolunteerRoute['status'] | undefined =
+      rawStatus === 'DELIVERED'
+        ? 'Delivered'
+        : rawStatus === 'IN TRANSIT'
+          ? 'In Transit'
+          : rawStatus === 'PICKED UP'
+            ? 'Picked Up'
+            : rawStatus === 'CLAIMED'
+              ? 'Claimed'
+              : undefined;
+    if (!status) continue;
+
+    const volunteerId = bundle.volunteerId == null ? undefined : String(bundle.volunteerId);
+    const volunteerEmail = typeof bundle.volunteerEmail === 'string'
+      ? bundle.volunteerEmail.trim().toLowerCase()
+      : undefined;
+    const claimedBy = typeof bundle.claimedBy === 'string' ? bundle.claimedBy.trim() : volunteerEmail;
+    if (!volunteerId && !volunteerEmail && !claimedBy) continue;
+
+    const existing = routesByBundle.get(bundleId);
+    const route: VolunteerRoute = {
+      ...existing,
+      id: existing?.id || String(bundle.routeId || `R-${bundleId}`),
+      bundleId,
+      volunteerId,
+      volunteerEmail,
+      claimedBy,
+      itemsSummary: `${donation.quantity} ${donation.itemType}`,
+      itemCount: donation.quantity,
+      itemType: donation.itemType,
+      hubName: donation.hubName,
+      hubCity: donation.city,
+      hubCoordinates: donation.hubCoordinates,
+      destinationShelter: donation.destination,
+      destinationCity: donation.city,
+      destinationCoordinates: donation.destinationCoordinates,
+      priority: donation.quantity >= 10 ? 'CRITICAL' : 'HIGH',
+      status,
+      pickupPin: donation.pickupPin ?? existing?.pickupPin,
+      deliveryPin: donation.deliveryPin ?? existing?.deliveryPin,
+      claimedAt: String(bundle.claimedAt || existing?.claimedAt || new Date().toISOString()),
+      pinCode: donation.deliveryPin ?? existing?.pinCode ?? '',
+      stepIndex: status === 'Delivered' ? 4 : status === 'In Transit' ? 3 : status === 'Picked Up' ? 2 : 1,
+    };
+    routesByBundle.set(bundleId, route);
+  }
+
+  return Array.from(routesByBundle.values());
+}
+
 function ensurePersistedPins(data: PersistedData): PersistedData {
   const donations = data.donations.map((donation) => ({
     ...donation,
@@ -423,7 +489,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setData((prev) => {
         const statusFor = (status: unknown): DonationRecord['status'] => {
-          const normalized = String(status || 'AVAILABLE').toUpperCase();
+          const normalized = String(status || 'AVAILABLE').toUpperCase().replace(/[_-]+/g, ' ');
           if (normalized === 'DELIVERED') return 'Delivered';
           if (normalized === 'IN TRANSIT') return 'In Transit';
           if (normalized === 'PICKED UP' || normalized === 'CLAIMED') return 'Claimed';
@@ -456,6 +522,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             donorId: typeof bundle.donorId === 'string' ? bundle.donorId : existing?.donorId,
             donorEmail: typeof bundle.donorEmail === 'string' ? bundle.donorEmail : existing?.donorEmail,
             createdBy: typeof bundle.createdBy === 'string' ? bundle.createdBy : existing?.createdBy,
+            volunteerId: bundle.volunteerId == null ? existing?.volunteerId : String(bundle.volunteerId),
+            volunteerEmail: typeof bundle.volunteerEmail === 'string'
+              ? bundle.volunteerEmail.trim().toLowerCase()
+              : existing?.volunteerEmail,
+            claimedBy: typeof bundle.claimedBy === 'string' ? bundle.claimedBy : existing?.claimedBy,
+            claimedAt: typeof bundle.claimedAt === 'string' ? bundle.claimedAt : existing?.claimedAt,
             pickupPin:
               readPin(bundle.pickupPin, bundle.pin, bundle.PIN, bundle.pickupPIN) ??
               existing?.pickupPin ??
@@ -464,7 +536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               readPin(bundle.deliveryPin, bundle.deliveryPIN, bundle.pin, bundle.PIN) ??
               existing?.deliveryPin,
             city: String(bundle.city || existing?.city || 'Rajahmundry'),
-            destination: String(bundle.destination || existing?.destination || 'Hope Harbor Shelter'),
+            destination: String(bundle.destinationShelter || bundle.destination || existing?.destination || 'Hope Harbor Shelter'),
             destinationCoordinates:
               readGeoPoint(bundle.destinationCoordinates) ?? existing?.destinationCoordinates,
             status,
@@ -480,6 +552,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const donations = Array.from(donationsById.values());
+        const volunteerRoutes = mergeClaimedVolunteerRoutes(
+          prev.volunteerRoutes,
+          bundles as Record<string, any>[],
+          donations,
+        );
         const sheltersById = new Map(prev.shelterRequests.map((request) => [request.id, request]));
         for (const shelter of shelters as Record<string, any>[]) {
           const id = String(shelter.shelterId || '');
@@ -526,10 +603,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const shelterRequests = Array.from(sheltersById.values());
         const claimedBundleIds = new Set(
-          prev.volunteerRoutes.filter((route) => route.status !== 'Delivered').map((route) => route.bundleId)
+          volunteerRoutes.filter((route) => route.status !== 'Delivered').map((route) => route.bundleId),
         );
         const pickupsByBundle = new Map(
-          prev.pickups.map((pickup) => [pickup.bundleId, pickup])
+          prev.pickups.filter((pickup) => !claimedBundleIds.has(pickup.bundleId))
+            .map((pickup) => [pickup.bundleId, pickup])
         );
         for (const donation of donations) {
           if (donation.status !== 'Available' || claimedBundleIds.has(donation.id)) continue;
@@ -555,7 +633,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               destinationCoordinates: donation.destinationCoordinates,
               pickupPin: donation.pickupPin,
               deliveryPin: donation.deliveryPin,
-              distanceKm: 1.5,
               estWeightKg: Math.max(2, Math.round(donation.quantity * 1.2)),
               etaMins: 15,
               priority: donation.quantity >= 10 ? 'CRITICAL' : 'HIGH',
@@ -583,6 +660,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           ...prev,
           donations,
+          volunteerRoutes,
           shelterRequests,
           pickups: Array.from(pickupsByBundle.values()).filter((pickup) =>
             donations.find((donation) => donation.id === pickup.bundleId)?.status === 'Available' &&
@@ -652,8 +730,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const bundleId = String(bundle.bundleId);
             const existingDonation = prev.donations.find((donation) => donation.id === bundleId);
             const hubName = String(bundle.collectionPoint || 'Collection Point');
-            const status = String(bundle.status || 'AVAILABLE').toUpperCase();
-            const effectiveStatus = String(bundle.effectiveStatus || status).toUpperCase();
+            const status = String(bundle.status || 'AVAILABLE').toUpperCase().replace(/[_-]+/g, ' ');
+            const effectiveStatus = String(bundle.effectiveStatus || status).toUpperCase().replace(/[_-]+/g, ' ');
             const donationStatus: DonationRecord['status'] =
               effectiveStatus === 'DELIVERED'
                 ? 'Delivered'
@@ -685,8 +763,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               deliveryPin:
                 readPin(bundle.deliveryPin, bundle.deliveryPIN, bundle.pin, bundle.PIN) ??
                 existingDonation?.deliveryPin,
-              city: 'Rajahmundry',
-              destination: 'Hope Harbor Shelter',
+              volunteerId: bundle.volunteerId == null
+                ? existingDonation?.volunteerId
+                : String(bundle.volunteerId),
+              volunteerEmail: typeof bundle.volunteerEmail === 'string'
+                ? bundle.volunteerEmail.trim().toLowerCase()
+                : existingDonation?.volunteerEmail,
+              claimedBy: typeof bundle.claimedBy === 'string'
+                ? bundle.claimedBy
+                : existingDonation?.claimedBy,
+              claimedAt: typeof bundle.claimedAt === 'string'
+                ? bundle.claimedAt
+                : existingDonation?.claimedAt,
+              city: String(bundle.city || existingDonation?.city || 'Rajahmundry'),
+              destination: String(bundle.destinationShelter || bundle.destination || existingDonation?.destination || 'Hope Harbor Shelter'),
               status: donationStatus,
               notes: bundle.notes,
               eta: donationStatus === 'Available' ? 'Awaiting Volunteer Claim' : donationStatus,
@@ -715,7 +805,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               destinationCoordinates: donation.destinationCoordinates,
               pickupPin: donation.pickupPin,
               deliveryPin: donation.deliveryPin,
-              distanceKm: 1.5,
               estWeightKg: Math.max(2, Math.round(donation.quantity * 1.2)),
               etaMins: 15,
               priority: donation.quantity >= 10 ? 'CRITICAL' : 'HIGH',
@@ -764,7 +853,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
 
           const donationsById = new Map([...prev.donations, ...apiDonations].map((item) => [item.id, item]));
-          const pickupsById = new Map([...prev.pickups, ...apiPickups].map((item) => [item.bundleId, item]));
+          const apiBundleIds = new Set(apiDonations.map((donation) => donation.id));
+          const pickupsById = new Map([
+            ...prev.pickups.filter((pickup) => !apiBundleIds.has(pickup.bundleId)),
+            ...apiPickups,
+          ].map((item) => [item.bundleId, item]));
           const shelterRequestsById = new Map(
             prev.shelterRequests.map((item) => [item.id, item] as const),
           );
@@ -847,6 +940,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             hubs: Array.from(hubsById.values()),
             donations: Array.from(donationsById.values()),
             pickups: Array.from(pickupsById.values()),
+            volunteerRoutes: mergeClaimedVolunteerRoutes(
+              prev.volunteerRoutes,
+              bundles as Record<string, any>[],
+              apiDonations,
+            ),
             shelterRequests: Array.from(shelterRequestsById.values()),
             notifications: Array.from(notificationsById.values()),
           };
@@ -1131,7 +1229,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         destinationShelter: 'Hope Harbor Shelter',
         destinationCity: hub.city,
         destinationCoordinates: undefined,
-        distanceKm: hub.distanceKm,
         estWeightKg: Math.max(2, Math.round(quantity * 1.2)),
         etaMins: 15,
         priority: quantity >= 10 ? 'CRITICAL' : 'HIGH',
@@ -1304,9 +1401,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const deliveryPin =
         readPin(matchingRequest?.deliveryPin, target.deliveryPin, donation?.deliveryPin) ??
         generatePin();
+      const volunteerId = String(currentUser?.id || data.volunteerProfile.id).trim();
+      const volunteerEmail = String(currentUser?.email || data.volunteerProfile.email).trim().toLowerCase();
       const newRoute: VolunteerRoute = {
         id: routeId,
         bundleId: target.bundleId,
+        volunteerId,
+        volunteerEmail,
+        claimedBy: volunteerEmail,
         itemsSummary: `${target.quantity} ${target.itemType}`,
         itemCount: target.quantity,
         itemType: target.itemType,
@@ -1319,7 +1421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         destinationCoordinates: target.destinationCoordinates,
         priority: target.priority,
         status: 'Claimed',
-        claimedAt: 'Dec 19, Just now',
+        claimedAt: new Date().toISOString(),
         pickupPin,
         deliveryPin,
         pinCode: deliveryPin,
@@ -1363,7 +1465,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ],
       }));
 
-      void blanketApi.claimBundle(target.bundleId, data.volunteerProfile.fullName || 'Volunteer')
+      void blanketApi.claimBundle(target.bundleId, { volunteerId, volunteerEmail })
         .then((response) => {
           const serverPickupPin = responsePin(response, 'pickupPin', 'pickupPIN', 'pin', 'PIN');
           const serverDeliveryPin = responsePin(response, 'deliveryPin', 'deliveryPIN', 'pin', 'PIN');
@@ -1401,7 +1503,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast(`Route ${routeId} claimed for ${target.bundleId}.`);
       return newRoute;
     },
-    [data.donations, data.pickups, data.shelterRequests, data.volunteerProfile.fullName, data.volunteerRoutes.length, pushToast]
+    [
+      currentUser?.email,
+      currentUser?.id,
+      data.donations,
+      data.pickups,
+      data.shelterRequests,
+      data.volunteerProfile.email,
+      data.volunteerProfile.id,
+      data.volunteerProfile.fullName,
+      data.volunteerRoutes.length,
+      pushToast,
+    ]
   );
 
   const advanceRouteStatus = useCallback(

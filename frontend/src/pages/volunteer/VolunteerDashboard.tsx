@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -11,9 +11,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { StatusLabel, WinterAtmosphere, toneForStatus } from '../../components/Brand';
+import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
+import { getNearbyPickups } from '../../utils/nearbyPickups';
+import { distanceInKm, isValidGeoPoint } from '../../utils/location';
 
 export const VolunteerDashboard: React.FC = () => {
   const {
+    currentUser,
     volunteerProfile,
     pickups,
     volunteerRoutes,
@@ -23,14 +27,62 @@ export const VolunteerDashboard: React.FC = () => {
     advanceRouteStatus,
     setView,
     openDirections,
+    pushToast,
   } = useApp();
 
-  const activeRoutes = volunteerRoutes.filter((r) => r.status !== 'Delivered');
-  const completedCount = volunteerProfile.completedDeliveries;
-  const totalDeliveredItems =
-    volunteerRoutes
-      .filter((r) => r.status === 'Delivered')
-      .reduce((acc, r) => acc + r.itemCount, 0) + 162;
+  const identityKeys = [
+    currentUser?.id,
+    currentUser?.email,
+    currentUser?.name,
+    volunteerProfile.id,
+    volunteerProfile.email,
+    volunteerProfile.fullName,
+  ].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim().toLowerCase());
+  const myRoutes = volunteerRoutes.filter((route) =>
+    [route.volunteerId, route.volunteerEmail, route.claimedBy]
+      .some((value) => Boolean(value && identityKeys.includes(value.trim().toLowerCase()))),
+  );
+  const activeRoutes = myRoutes.filter((route) => route.status !== 'Delivered');
+  const completedRoutes = myRoutes.filter((route) => route.status === 'Delivered');
+  const completedCount = completedRoutes.length;
+  const totalDeliveredItems = completedRoutes.reduce((acc, route) => acc + route.itemCount, 0);
+  const totalBlanketsDelivered = completedRoutes
+    .filter((route) => route.itemType === 'Blankets')
+    .reduce((total, route) => total + route.itemCount, 0);
+  const totalJacketsDelivered = completedRoutes
+    .filter((route) => route.itemType === 'Jackets')
+    .reduce((total, route) => total + route.itemCount, 0);
+
+  const profileLocationQuery = useMemo(() => ({
+    coordinates: volunteerProfile.serviceLocationCoordinates,
+    address: volunteerProfile.serviceLocation,
+    area: volunteerProfile.area,
+    city: volunteerProfile.city,
+    state: volunteerProfile.state,
+    pinCode: volunteerProfile.pinCode,
+  }), [
+    volunteerProfile.serviceLocationCoordinates,
+    volunteerProfile.serviceLocation,
+    volunteerProfile.area,
+    volunteerProfile.city,
+    volunteerProfile.state,
+    volunteerProfile.pinCode,
+  ]);
+  const { location: volunteerLocation } = useResolvedLocation(profileLocationQuery, pushToast);
+  const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
+  const nearbyPickups = useMemo(
+    () => getNearbyPickups(pickups, locatedHubs, volunteerLocation?.coordinates),
+    [pickups, locatedHubs, volunteerLocation],
+  );
+  const nearbyHubs = useMemo(() => {
+    if (!isValidGeoPoint(volunteerLocation?.coordinates)) return [];
+    return locatedHubs
+      .flatMap((hub) => {
+        if (!isValidGeoPoint(hub.coordinates)) return [];
+        return [{ hub, distanceKm: distanceInKm(volunteerLocation.coordinates, hub.coordinates) }];
+      })
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [locatedHubs, volunteerLocation]);
 
   const totalBlanketsAvail = hubs.reduce((a, h) => a + h.blankets, 0);
   const totalJacketsAvail = hubs.reduce((a, h) => a + h.jackets, 0);
@@ -71,7 +123,7 @@ export const VolunteerDashboard: React.FC = () => {
         {/* 4 KPI cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {[
-            { value: pickups.length + 8, label: 'Available Pickups', icon: <Package className="w-5 h-5 text-[#152033]" /> },
+            { value: nearbyPickups.length, label: 'Available Pickups Within 100 km', icon: <Package className="w-5 h-5 text-[#152033]" /> },
             { value: activeRoutes.length, label: 'Active Routes', icon: <Route className="w-5 h-5 text-[#152033]" /> },
             { value: completedCount, label: 'Completed Deliveries', icon: <CheckCircle2 className="w-5 h-5 text-[#152033]" /> },
             { value: totalDeliveredItems, label: 'Blankets & Jackets Delivered', icon: <Truck className="w-5 h-5 text-[#152033]" /> },
@@ -113,7 +165,7 @@ export const VolunteerDashboard: React.FC = () => {
               </div>
 
               <div className="space-y-2.5">
-                {pickups.slice(0, 3).map((p) => (
+                {nearbyPickups.slice(0, 3).map(({ pickup: p, distanceKm, approximate }) => (
                   <div
                     key={p.id}
                     className="rounded-xl border border-[#EDE1D6] bg-[#FFFDFB] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -128,7 +180,7 @@ export const VolunteerDashboard: React.FC = () => {
                       <div>
                         <p className="text-[13.5px] font-bold text-[#152033]">{p.hubName}</p>
                         <p className="text-[11.5px] text-[#6B7280] mt-0.5 tabular-nums">
-                          {p.distanceKm} km · {p.destinationShelter}
+                          {distanceKm.toFixed(1)} km{approximate || volunteerLocation?.approximate ? ' approx.' : ''} · {p.destinationShelter}
                         </p>
                       </div>
                     </div>
@@ -139,9 +191,9 @@ export const VolunteerDashboard: React.FC = () => {
                         if (route) {
                           openDirections(
                             `${p.hubName}, ${p.hubCity}`,
-                            'My Location',
+                            volunteerProfile.serviceLocation || `${volunteerProfile.area}, ${volunteerProfile.city}, ${volunteerProfile.state}`,
                             p.hubCoordinates,
-                            volunteerProfile.serviceLocationCoordinates,
+                            volunteerLocation?.coordinates,
                           );
                         }
                       }}
@@ -151,9 +203,11 @@ export const VolunteerDashboard: React.FC = () => {
                     </button>
                   </div>
                 ))}
-                {pickups.length === 0 && (
+                {nearbyPickups.length === 0 && (
                   <p className="text-sm text-[#6B7280] text-center py-6">
-                    All current bundles have been claimed. Check back shortly!
+                    {volunteerLocation
+                      ? 'No unclaimed pickups are available within 100 km of your location.'
+                      : 'Set your profile address or enable location access to find pickups within 100 km.'}
                   </p>
                 )}
               </div>
@@ -205,7 +259,19 @@ export const VolunteerDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                openDirections(r.destinationShelter, r.hubName, r.destinationCoordinates, r.hubCoordinates);
+                                const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes(r.hubName.toLowerCase())
+                                  || r.hubName.toLowerCase().includes(hub.name.toLowerCase()))
+                                  ?? locatedHubs.find((hub) => hub.city.toLowerCase() === r.hubCity.toLowerCase());
+                                const request = shelterRequests.find((entry) => entry.id === r.shelterRequestId)
+                                  ?? shelterRequests.find((entry) =>
+                                    entry.requesterName.toLowerCase() === r.destinationShelter.toLowerCase()
+                                    && entry.city.toLowerCase() === (r.destinationCity || '').toLowerCase());
+                                openDirections(
+                                  `${r.destinationShelter}, ${r.destinationCity || r.hubCity}`,
+                                  `${r.hubName}, ${r.hubCity}`,
+                                  r.destinationCoordinates ?? request?.coordinates,
+                                  r.hubCoordinates ?? routeHub?.coordinates,
+                                );
                                 advanceRouteStatus(r.id, 'In Transit');
                               }}
                               className="px-3 py-1.5 rounded-lg border border-[#E85D2A] text-[#C94B1E] hover:bg-[#FFF2E8] text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
@@ -225,6 +291,13 @@ export const VolunteerDashboard: React.FC = () => {
                         </td>
                       </tr>
                     ))}
+                    {activeRoutes.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-5 text-center text-[#6B7280]">
+                          {myRoutes.length === 0 ? 'No claimed routes yet' : 'No active routes right now'}
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -262,7 +335,7 @@ export const VolunteerDashboard: React.FC = () => {
                   <Package className="w-5 h-5 text-[#E85D2A] shrink-0" />
                   <div>
                     <p className="text-[19px] font-extrabold text-[#152033] leading-none tabular-nums">
-                      {pickups.length + 8}
+                      {nearbyPickups.length}
                     </p>
                     <p className="text-[11px] text-[#6B7280] mt-1">Available Bundles</p>
                   </div>
@@ -325,7 +398,7 @@ export const VolunteerDashboard: React.FC = () => {
                 </button>
               </div>
               <div className="space-y-2.5">
-                {hubs.slice(0, 2).map((h) => (
+                {nearbyHubs.slice(0, 2).map(({ hub: h, distanceKm }) => (
                   <div
                     key={h.id}
                     className="rounded-xl border border-[#EDE1D6] bg-[#FFFDFB] p-3.5 flex items-center justify-between gap-3"
@@ -339,10 +412,11 @@ export const VolunteerDashboard: React.FC = () => {
                           {h.name} ({h.city})
                         </p>
                         <p className="text-[12px] text-[#6B7280] mt-0.5 tabular-nums">
-                          {h.blankets} Blankets, {h.jackets} Jackets · {h.distanceKm} km away
+                          {h.blankets} Blankets, {h.jackets} Jackets · {distanceKm.toFixed(1)} km{h.coordinatesApproximate || volunteerLocation?.approximate ? ' approx.' : ''} away
                         </p>
                       </div>
                     </div>
+                    <StatusLabel label={h.status} tone={toneForStatus(h.status)} />
                     <button
                       type="button"
                       onClick={() => setView('volunteer-shelter-needs')}
@@ -352,6 +426,11 @@ export const VolunteerDashboard: React.FC = () => {
                     </button>
                   </div>
                 ))}
+                {nearbyHubs.length === 0 && (
+                  <p className="text-sm text-[#6B7280] text-center py-5">
+                    Collection hub locations are not available for your area yet.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -371,11 +450,11 @@ export const VolunteerDashboard: React.FC = () => {
               <p className="text-[11.5px] text-[#6B7280] mt-1">Completed Deliveries</p>
             </div>
             <div>
-              <p className="text-[20px] font-extrabold text-[#152033] leading-none">124</p>
+              <p className="text-[20px] font-extrabold text-[#152033] leading-none">{totalBlanketsDelivered}</p>
               <p className="text-[11.5px] text-[#6B7280] mt-1">Blankets Delivered</p>
             </div>
             <div>
-              <p className="text-[20px] font-extrabold text-[#152033] leading-none">60</p>
+              <p className="text-[20px] font-extrabold text-[#152033] leading-none">{totalJacketsDelivered}</p>
               <p className="text-[11.5px] text-[#6B7280] mt-1">Jackets Delivered</p>
             </div>
           </div>
