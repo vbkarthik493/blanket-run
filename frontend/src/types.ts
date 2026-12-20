@@ -42,6 +42,7 @@ export interface CollectionHub {
   id: string;
   name: string;
   city: string;
+  state?: string;
   address: string;
   coordinates?: GeoPoint;
   hours: string;

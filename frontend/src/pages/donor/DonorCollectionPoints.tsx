@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ClipboardList,
@@ -16,19 +16,38 @@ import { RealGoogleMap, RoutePreviewMap } from '../../components/StylizedMap';
 import { Modal } from '../../components/Modal';
 import { LocationAutocomplete, LocationPlace } from '../../components/LocationAutocomplete';
 import { CurrentLocationButton } from '../../components/CurrentLocationButton';
-import { distanceInKm } from '../../utils/location';
+import { distanceInKm, geocodeAddress, isValidGeoPoint } from '../../utils/location';
+
+function joinAddressParts(...parts: Array<string | undefined>): string {
+  const seen = new Set<string>();
+  return parts
+    .map((part) => part?.trim() ?? '')
+    .filter((part) => {
+      const normalized = part.toLowerCase();
+      if (!normalized || seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    })
+    .join(', ');
+}
 
 export const DonorCollectionPoints: React.FC = () => {
   const { hubs, donorProfile, addCollectionPoint, setSelectedDonateHubId, setView, openDirections, pushToast } = useApp();
 
   const [query, setQuery] = useState('');
   const [searchCoordinates, setSearchCoordinates] = useState<GeoPoint | undefined>();
-  const [userCoordinates, setUserCoordinates] = useState<GeoPoint | undefined>();
-  const [sortByNearest, setSortByNearest] = useState(false);
+  const [userCoordinates, setUserCoordinates] = useState<GeoPoint | undefined>(
+    isValidGeoPoint(donorProfile.locationCoordinates) ? donorProfile.locationCoordinates : undefined,
+  );
+  const [geocodedHubCoordinates, setGeocodedHubCoordinates] = useState<Record<string, GeoPoint>>({});
+  const [isResolvingProfileLocation, setIsResolvingProfileLocation] = useState(false);
+  const [isResolvingHubs, setIsResolvingHubs] = useState(false);
   const [cityFilter, setCityFilter] = useState('All Cities');
   const [selectedHub, setSelectedHub] = useState<CollectionHub | null>(null);
   const [directionsHub, setDirectionsHub] = useState<CollectionHub | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const manuallySelectedLocation = useRef(false);
+  const attemptedHubQueries = useRef(new Set<string>());
 
   // Add hub form state
   const [hubName, setHubName] = useState('');
@@ -43,13 +62,140 @@ export const DonorCollectionPoints: React.FC = () => {
   ]);
   const [hubNotes, setHubNotes] = useState('');
 
+  const profileAddress = useMemo(
+    () => joinAddressParts(
+      donorProfile.fullAddress,
+      donorProfile.area,
+      donorProfile.city,
+      donorProfile.state,
+      donorProfile.pinCode,
+      'India',
+    ),
+    [
+      donorProfile.fullAddress,
+      donorProfile.area,
+      donorProfile.city,
+      donorProfile.state,
+      donorProfile.pinCode,
+    ],
+  );
+
+  useEffect(() => {
+    let active = true;
+    manuallySelectedLocation.current = false;
+
+    if (isValidGeoPoint(donorProfile.locationCoordinates)) {
+      setUserCoordinates(donorProfile.locationCoordinates);
+      setIsResolvingProfileLocation(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    if (!profileAddress) {
+      setUserCoordinates(undefined);
+      setIsResolvingProfileLocation(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setUserCoordinates(undefined);
+    setIsResolvingProfileLocation(true);
+    void geocodeAddress(profileAddress)
+      .then((coordinates) => {
+        if (!active || manuallySelectedLocation.current) return;
+        setUserCoordinates(coordinates);
+        if (!coordinates) {
+          pushToast('Could not find coordinates for your saved profile address.', 'warning');
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active || manuallySelectedLocation.current) return;
+        pushToast(
+          error instanceof Error ? `Could not locate your profile address: ${error.message}` : 'Could not locate your profile address.',
+          'error',
+        );
+      })
+      .finally(() => {
+        if (active) setIsResolvingProfileLocation(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [donorProfile.locationCoordinates, profileAddress, pushToast]);
+
+  useEffect(() => {
+    const unresolvedHubs = hubs.filter((hub) => !isValidGeoPoint(hub.coordinates));
+    const requests = unresolvedHubs
+      .map((hub) => ({
+        hub,
+        address: joinAddressParts(hub.address, hub.city, hub.state, 'India'),
+      }))
+      .filter(({ hub, address }) => {
+        const key = `${hub.id}:${address.toLowerCase()}`;
+        if (!address || attemptedHubQueries.current.has(key)) return false;
+        attemptedHubQueries.current.add(key);
+        return true;
+      });
+
+    if (requests.length === 0) return;
+
+    let active = true;
+    setIsResolvingHubs(true);
+    void Promise.all(requests.map(async ({ hub, address }) => {
+      try {
+        const coordinates = await geocodeAddress(address);
+        return { id: hub.id, coordinates, error: undefined };
+      } catch (error) {
+        return { id: hub.id, coordinates: undefined, error };
+      }
+    })).then((results) => {
+      if (!active) return;
+      const resolved: Record<string, GeoPoint> = {};
+      const failed: string[] = [];
+      for (const result of results) {
+        if (isValidGeoPoint(result.coordinates)) {
+          resolved[result.id] = result.coordinates;
+        } else {
+          failed.push(result.id);
+          if (result.error) console.error(`Could not geocode collection point ${result.id}.`, result.error);
+        }
+      }
+      setGeocodedHubCoordinates((previous) => ({ ...previous, ...resolved }));
+      if (failed.length > 0) {
+        pushToast(
+          `Could not locate ${failed.length} collection point${failed.length === 1 ? '' : 's'}; distance will be unavailable for them.`,
+          'warning',
+        );
+      }
+    }).finally(() => {
+      if (active) setIsResolvingHubs(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [hubs, pushToast]);
+
+  const locatedHubs = useMemo(
+    () => hubs.map((hub) => ({
+      ...hub,
+      coordinates: isValidGeoPoint(hub.coordinates)
+        ? hub.coordinates
+        : geocodedHubCoordinates[hub.id],
+    })),
+    [geocodedHubCoordinates, hubs],
+  );
+
   const cities = useMemo(() => {
-    const unique = Array.from(new Set(hubs.map((h) => h.city)));
+    const unique = Array.from(new Set(locatedHubs.map((h) => h.city)));
     return ['All Cities', ...unique];
-  }, [hubs]);
+  }, [locatedHubs]);
 
   const filteredHubs = useMemo(() => {
-    return hubs.filter((h) => {
+    return locatedHubs.filter((h) => {
       const matchCity = cityFilter === 'All Cities' || h.city === cityFilter;
       const q = query.trim().toLowerCase();
       const locationTerms = q.split(',').map((term) => term.trim()).filter(Boolean);
@@ -65,24 +211,28 @@ export const DonorCollectionPoints: React.FC = () => {
         );
       return matchCity && matchQuery;
     });
-  }, [hubs, query, cityFilter]);
+  }, [locatedHubs, query, cityFilter]);
 
   const displayedHubs = useMemo(() => {
-    if (!sortByNearest || !userCoordinates) return filteredHubs;
+    if (!userCoordinates) return filteredHubs;
     return [...filteredHubs].sort((a, b) => {
       const aDistance = a.coordinates ? distanceInKm(userCoordinates, a.coordinates) : Number.POSITIVE_INFINITY;
       const bDistance = b.coordinates ? distanceInKm(userCoordinates, b.coordinates) : Number.POSITIVE_INFINITY;
+      if (aDistance === bDistance) return 0;
       return aDistance - bDistance;
     });
-  }, [filteredHubs, sortByNearest, userCoordinates]);
+  }, [filteredHubs, userCoordinates]);
 
   useEffect(() => {
     if (displayedHubs.length === 0) {
       setSelectedHub(null);
       return;
     }
-    if (!selectedHub || !displayedHubs.some((hub) => hub.id === selectedHub.id)) {
+    const refreshedSelectedHub = displayedHubs.find((hub) => hub.id === selectedHub?.id);
+    if (!refreshedSelectedHub) {
       setSelectedHub(displayedHubs[0]);
+    } else if (refreshedSelectedHub !== selectedHub) {
+      setSelectedHub(refreshedSelectedHub);
     }
   }, [displayedHubs, selectedHub]);
 
@@ -112,6 +262,46 @@ export const DonorCollectionPoints: React.FC = () => {
     setAddModalOpen(false);
   };
 
+  const handleLocationError = async (message: string) => {
+    pushToast(message, 'warning');
+    manuallySelectedLocation.current = true;
+
+    if (isValidGeoPoint(donorProfile.locationCoordinates)) {
+      setUserCoordinates(donorProfile.locationCoordinates);
+      setSearchCoordinates(undefined);
+      pushToast('Using the location saved in your profile.', 'info');
+      return;
+    }
+
+    if (!profileAddress) {
+      pushToast('Add your full address in Profile Settings to calculate nearby distances.', 'error');
+      return;
+    }
+
+    setIsResolvingProfileLocation(true);
+    try {
+      const coordinates = await geocodeAddress(profileAddress);
+      if (!coordinates) {
+        pushToast('Could not find coordinates for your saved profile address.', 'error');
+        return;
+      }
+      setUserCoordinates(coordinates);
+      setSearchCoordinates(undefined);
+      pushToast('Using your saved profile address to calculate distances.', 'info');
+    } catch (error) {
+      pushToast(
+        error instanceof Error ? `Could not locate your saved address: ${error.message}` : 'Could not locate your saved address.',
+        'error',
+      );
+    } finally {
+      setIsResolvingProfileLocation(false);
+    }
+  };
+
+  const directionsDistance = directionsHub && userCoordinates && isValidGeoPoint(directionsHub.coordinates)
+    ? distanceInKm(userCoordinates, directionsHub.coordinates).toFixed(1)
+    : undefined;
+
   return (
     <WinterAtmosphere>
       <div className="max-w-[1360px] mx-auto px-5 sm:px-8 py-8">
@@ -140,6 +330,7 @@ export const DonorCollectionPoints: React.FC = () => {
                     const coordinates = { lat: place.lat, lng: place.lng };
                     setSearchCoordinates(coordinates);
                     setUserCoordinates(coordinates);
+                    manuallySelectedLocation.current = true;
                   }}
                   placeholder="Search by city, area, or hub name..."
                   className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2D6CB] bg-white text-[13px] text-[#152033] placeholder:text-[#9CA3AF] focus:border-[#E85D2A] focus:outline-none"
@@ -149,10 +340,12 @@ export const DonorCollectionPoints: React.FC = () => {
                 onLocate={(coordinates) => {
                   setSearchCoordinates(coordinates);
                   setUserCoordinates(coordinates);
-                  setSortByNearest(true);
+                  manuallySelectedLocation.current = true;
                   pushToast('Current location found. Showing the nearest collection points.');
                 }}
-                onError={(message) => pushToast(message, 'error')}
+                onError={(message) => {
+                  void handleLocationError(message);
+                }}
               />
             </div>
 
@@ -176,15 +369,9 @@ export const DonorCollectionPoints: React.FC = () => {
               ))}
             </select>
             {userCoordinates && (
-              <select
-                aria-label="Sort collection points"
-                value={sortByNearest ? 'nearest' : 'recommended'}
-                onChange={(event) => setSortByNearest(event.target.value === 'nearest')}
-                className="px-3.5 py-2.5 rounded-lg border border-[#E2D6CB] bg-white text-[13px] font-medium text-[#152033] focus:border-[#E85D2A] focus:outline-none cursor-pointer"
-              >
-                <option value="recommended">Recommended order</option>
-                <option value="nearest">Sort by Nearest</option>
-              </select>
+              <span className="text-[12px] font-medium text-[#4A5568] whitespace-nowrap">
+                Sorted nearest first
+              </span>
             )}
           </div>
         </div>
@@ -207,9 +394,11 @@ export const DonorCollectionPoints: React.FC = () => {
               ) : (
                 displayedHubs.map((hub) => {
                   const isSelected = selectedHub?.id === hub.id;
-                  const distance = userCoordinates && hub.coordinates
-                    ? distanceInKm(userCoordinates, hub.coordinates).toFixed(1)
-                    : hub.distanceKm;
+                  const distance = userCoordinates && isValidGeoPoint(hub.coordinates)
+                    ? `${distanceInKm(userCoordinates, hub.coordinates).toFixed(1)} km away`
+                    : isResolvingHubs || isResolvingProfileLocation
+                      ? 'Calculating distance'
+                      : 'Distance unavailable';
                   return (
                     <div
                       key={hub.id}
@@ -240,7 +429,7 @@ export const DonorCollectionPoints: React.FC = () => {
                               Current Stock: {hub.blankets} Blankets · {hub.jackets} Jackets
                             </p>
                             <span className="inline-flex rounded-full bg-[#FFF4EC] px-2.5 py-1 text-[11px] font-semibold text-[#A9441E] tabular-nums">
-                              {distance} km away
+                              {distance}
                             </span>
                           </div>
                         </div>
@@ -253,10 +442,10 @@ export const DonorCollectionPoints: React.FC = () => {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openDirections(
-                                  `${hub.address}, ${hub.city}`,
-                                  undefined,
+                                  joinAddressParts(hub.address, hub.city, hub.state, 'India'),
+                                  profileAddress || undefined,
                                   hub.coordinates,
-                                  donorProfile.locationCoordinates,
+                                  userCoordinates,
                                 );
                               }}
                               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2D6CB] bg-white hover:bg-[#FFF5EC] text-[12.5px] font-semibold text-[#152033] whitespace-nowrap cursor-pointer"
@@ -284,10 +473,10 @@ export const DonorCollectionPoints: React.FC = () => {
                           onClick={(e) => {
                             e.stopPropagation();
                             openDirections(
-                              `${hub.address}, ${hub.city}`,
-                              undefined,
+                              joinAddressParts(hub.address, hub.city, hub.state, 'India'),
+                              profileAddress || undefined,
                               hub.coordinates,
-                              donorProfile.locationCoordinates,
+                              userCoordinates,
                             );
                           }}
                           className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[#E2D6CB] bg-white text-[12.5px] font-semibold text-[#152033]"
@@ -330,9 +519,9 @@ export const DonorCollectionPoints: React.FC = () => {
                   searchCoordinates
                     ? query
                     : selectedHub
-                    ? `${selectedHub.address}, ${selectedHub.city}`
+                    ? joinAddressParts(selectedHub.address, selectedHub.city, selectedHub.state, 'India')
                     : filteredHubs[0]
-                      ? `${filteredHubs[0].address}, ${filteredHubs[0].city}`
+                      ? joinAddressParts(filteredHubs[0].address, filteredHubs[0].city, filteredHubs[0].state, 'India')
                       : 'Rajahmundry, Andhra Pradesh'
                 }
                 coordinates={
@@ -350,6 +539,20 @@ export const DonorCollectionPoints: React.FC = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-[#D97706]" /> Closing Soon
                 </span>
               </div>
+              {!import.meta.env.VITE_GOOGLE_MAPS_API_KEY && (
+                <p className="mt-2 text-[10px] text-[#6B7280]">
+                  Geocoding by{' '}
+                  <a
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline"
+                  >
+                    OpenStreetMap contributors
+                  </a>
+                  .
+                </p>
+              )}
             </div>
 
             <div className="br-card p-5">
@@ -523,13 +726,14 @@ export const DonorCollectionPoints: React.FC = () => {
         {directionsHub && (
           <div className="space-y-4">
             <RoutePreviewMap
-              fromLabel="Your Location"
+              fromLabel={profileAddress || 'Your Location'}
               toLabel={directionsHub.name}
+              originCoordinates={userCoordinates}
               destinationCoordinates={directionsHub.coordinates}
               heightClass="h-52"
             />
             <div className="text-sm text-[#4A5568] flex flex-wrap justify-between gap-2 tabular-nums">
-              <span>Distance: <strong className="text-[#152033]">{directionsHub.distanceKm} km</strong></span>
+              <span>Distance: <strong className="text-[#152033]">{directionsDistance ? `${directionsDistance} km` : 'Unavailable'}</strong></span>
               <span>Hours: <strong className="text-[#152033]">{directionsHub.hours}</strong></span>
               <span>Phone: <strong className="text-[#152033]">{directionsHub.phone}</strong></span>
             </div>
@@ -537,10 +741,10 @@ export const DonorCollectionPoints: React.FC = () => {
               type="button"
               onClick={() => {
                 openDirections(
-                  `${directionsHub.address}, ${directionsHub.city}`,
-                  undefined,
+                  joinAddressParts(directionsHub.address, directionsHub.city, directionsHub.state, 'India'),
+                  profileAddress || undefined,
                   directionsHub.coordinates,
-                  donorProfile.locationCoordinates,
+                  userCoordinates,
                 );
               }}
               className="w-full py-2.5 rounded-lg bg-[#152033] text-white text-sm font-semibold cursor-pointer"

@@ -654,12 +654,14 @@ export const ProfileSettings: React.FC = () => {
                       onChange={(value) => setDonorDraft((prev) => ({
                         ...prev,
                         state: value,
+                        fullAddress: '',
                         locationCoordinates: undefined,
                       }))}
                       onSelect={(place) => setDonorDraft((prev) => ({
                         ...prev,
                         state: place.name,
-                        locationCoordinates: { lat: place.lat, lng: place.lng },
+                        fullAddress: '',
+                        locationCoordinates: undefined,
                       }))}
                       placeholder="Search a state or region"
                       className="w-full px-3 py-2 rounded-lg border border-[#E2D9D1] text-[12.5px]"
@@ -672,12 +674,14 @@ export const ProfileSettings: React.FC = () => {
                       onChange={(value) => setDonorDraft((prev) => ({
                         ...prev,
                         city: value,
+                        fullAddress: '',
                         locationCoordinates: undefined,
                       }))}
                       onSelect={(place) => setDonorDraft((prev) => ({
                         ...prev,
                         city: place.name,
-                        locationCoordinates: { lat: place.lat, lng: place.lng },
+                        fullAddress: '',
+                        locationCoordinates: undefined,
                       }))}
                       placeholder="Search a city"
                       className="w-full px-3 py-2 rounded-lg border border-[#E2D9D1] text-[12.5px]"
@@ -690,12 +694,14 @@ export const ProfileSettings: React.FC = () => {
                       onChange={(value) => setDonorDraft((prev) => ({
                         ...prev,
                         area: value,
+                        fullAddress: '',
                         locationCoordinates: undefined,
                       }))}
                       onSelect={(place) => setDonorDraft((prev) => ({
                         ...prev,
                         area: place.name,
-                        locationCoordinates: { lat: place.lat, lng: place.lng },
+                        fullAddress: '',
+                        locationCoordinates: undefined,
                       }))}
                       placeholder="Search an area or locality"
                       className="w-full px-3 py-2 rounded-lg border border-[#E2D9D1] text-[12.5px]"
@@ -706,7 +712,12 @@ export const ProfileSettings: React.FC = () => {
                     <input
                       type="text"
                       value={donorDraft.pinCode}
-                      onChange={(e) => setDonorDraft({ ...donorDraft, pinCode: e.target.value })}
+                      onChange={(e) => setDonorDraft((prev) => ({
+                        ...prev,
+                        pinCode: e.target.value,
+                        fullAddress: '',
+                        locationCoordinates: undefined,
+                      }))}
                       className="w-full px-3 py-2 rounded-lg border border-[#E2D9D1] text-[12.5px] tabular-nums"
                     />
                   </div>
@@ -714,16 +725,16 @@ export const ProfileSettings: React.FC = () => {
                 <label className="block text-[12px] font-semibold text-[#152033] mb-1">Full Address</label>
                 <LocationAutocomplete
                   value={donorDraft.fullAddress}
-                  onChange={(value) => setDonorDraft({
-                    ...donorDraft,
+                  onChange={(value) => setDonorDraft((prev) => ({
+                    ...prev,
                     fullAddress: value,
                     locationCoordinates: undefined,
-                  })}
-                  onSelect={(place) => setDonorDraft({
-                    ...donorDraft,
+                  }))}
+                  onSelect={(place) => setDonorDraft((prev) => ({
+                    ...prev,
                     fullAddress: place.address,
                     locationCoordinates: { lat: place.lat, lng: place.lng },
-                  })}
+                  }))}
                   placeholder="Search a location"
                   className="w-full px-3 py-2 rounded-lg border border-[#E2D9D1] text-[13px]"
                 />

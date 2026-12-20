@@ -183,6 +183,7 @@ interface NewHubInput {
   address: string;
   coordinates?: GeoPoint;
   city: string;
+  state?: string;
   hours: string;
   phone: string;
   acceptedItems: ('Blankets' | 'Jackets' | 'Sleeping Bags')[];
@@ -787,6 +788,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               id,
               name,
               city,
+              state: String(point.state || existingHub?.state || 'Andhra Pradesh'),
               address,
               coordinates:
                 readGeoPoint(point.coordinates) ??
@@ -1211,6 +1213,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id: `hub-${Date.now()}`,
         name: input.name,
         city: input.city,
+        state: input.state || 'Andhra Pradesh',
         address: input.city && !input.address.toLowerCase().includes(input.city.toLowerCase())
           ? `${input.address}, ${input.city}`
           : input.address,
@@ -1248,6 +1251,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         name: newHub.name,
         address: newHub.address,
         city: newHub.city,
+        state: newHub.state,
         hours: newHub.hours,
         phone: newHub.phone,
         acceptedItems: newHub.acceptedItems,
