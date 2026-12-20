@@ -1,0 +1,6 @@
+{
+  "name": "Blanket Run",
+  "description": "Winter coordination platform connecting donors, neighborhood collection hubs, volunteer drivers, and emergency shelters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
