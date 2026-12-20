@@ -357,7 +357,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : storedAuth.user.role === 'volunteer'
           ? 'volunteer-dashboard'
           : 'needhelp-dashboard'
-      : 'auth'
+      : 'home'
   );
   const [activePublicSection, setActivePublicSection] = useState<
     'home' | 'collection-points' | 'shelter-needs' | 'active-routes' | 'about'
