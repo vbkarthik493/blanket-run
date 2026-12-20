@@ -16,8 +16,15 @@ export const handler = async (event) => {
       name = "Individual Request",
       requestType = "INDIVIDUAL", // "SHELTER" or "INDIVIDUAL"
       requestedBy = "",
+      shelterId,
+      requesterId = "",
+      requesterEmail = "",
+      createdBy = "",
       address = "",
+      area = "",
       city = "",
+      state = "",
+      pinCode = "",
       neededBlankets = 0,
       neededJackets = 0,
       peopleCount = 1,
@@ -25,9 +32,22 @@ export const handler = async (event) => {
       noShelterTonight = false,
       vulnerableGroup = false,
       zeroBlankets = false,
-      lat = null,
-      lng = null,
+      lat: rawLat = null,
+      lng: rawLng = null,
+      coordinates = {},
     } = body;
+
+    const normalizedRequesterId =
+      typeof requesterId === "string" ? requesterId.trim() : "";
+    const normalizedRequesterEmail =
+      typeof requesterEmail === "string" ? requesterEmail.trim().toLowerCase() : "";
+    if (!normalizedRequesterId || !normalizedRequesterEmail) {
+      return {
+        statusCode: 400,
+        headers,
+        body: JSON.stringify({ error: "requesterId and requesterEmail are required" }),
+      };
+    }
 
     // Automatic backend priority scoring
     let priorityScore = 0;
@@ -43,12 +63,24 @@ export const handler = async (event) => {
     const handoverPin = String(Math.floor(1000 + Math.random() * 9000));
 
     const item = {
-      shelterId: `REQ-${Date.now().toString().slice(-5)}`,
+      shelterId:
+        typeof shelterId === "string" && shelterId.trim()
+          ? shelterId.trim()
+          : `REQ-${Date.now().toString().slice(-5)}`,
       name: name.trim(),
       requestType,
-      requestedBy: requestedBy.trim().toLowerCase(),
+      requestedBy: (requestedBy || normalizedRequesterEmail).trim().toLowerCase(),
+      requesterId: normalizedRequesterId,
+      requesterEmail: normalizedRequesterEmail,
+      createdBy:
+        typeof createdBy === "string" && createdBy.trim()
+          ? createdBy.trim()
+          : normalizedRequesterId,
       address: address.trim(),
+      area: area.trim(),
       city: city.trim(),
+      state: state.trim(),
+      pinCode: String(pinCode).trim(),
       neededBlankets: Number(neededBlankets) || 0,
       neededJackets: Number(neededJackets) || 0,
       fulfilledBlankets: 0,
@@ -58,8 +90,8 @@ export const handler = async (event) => {
       priorityScore,
       priority,
       handoverPin,
-      lat: lat !== null && lat !== "" ? Number(lat) : null,
-      lng: lng !== null && lng !== "" ? Number(lng) : null,
+      lat: rawLat !== null && rawLat !== "" ? Number(rawLat) : Number(coordinates?.lat) || null,
+      lng: rawLng !== null && rawLng !== "" ? Number(rawLng) : Number(coordinates?.lng) || null,
       status: "PENDING_REVIEW",
       timeline: [
         {

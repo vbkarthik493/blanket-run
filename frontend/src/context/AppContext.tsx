@@ -62,9 +62,19 @@ function responsePin(response: unknown, ...keys: string[]): string | undefined {
     result,
     result.bundle,
     result.pickup,
+    result.shelter,
     result.data,
   ].filter((value): value is Record<string, unknown> => Boolean(value) && typeof value === 'object');
   return readPin(...records.flatMap((record) => keys.map((key) => record[key])));
+}
+
+function shelterRequestStatus(status: unknown): ShelterRequest['status'] {
+  const normalized = String(status || '').toUpperCase().replace(/[_-]+/g, ' ');
+  if (normalized === 'DELIVERED') return 'Delivered';
+  if (normalized === 'IN TRANSIT') return 'In Transit';
+  if (normalized === 'PICKUP SCHEDULED' || normalized === 'CLAIMED') return 'Pickup Scheduled';
+  if (normalized === 'PARTIALLY FULFILLED') return 'Partially Fulfilled';
+  return 'Pending';
 }
 
 function mergeClaimedVolunteerRoutes(
@@ -119,6 +129,7 @@ function mergeClaimedVolunteerRoutes(
       destinationShelter: donation.destination,
       destinationCity: donation.city,
       destinationCoordinates: donation.destinationCoordinates,
+      shelterRequestId: donation.shelterRequestId ?? existing?.shelterRequestId,
       priority: donation.quantity >= 10 ? 'CRITICAL' : 'HIGH',
       status,
       pickupPin: donation.pickupPin ?? existing?.pickupPin,
@@ -368,6 +379,7 @@ function findShelterRequestForDestination(
       request.city.toLowerCase() === city.toLowerCase(),
   );
   const normalizedDestination = destination.trim().toLowerCase();
+  if (!normalizedDestination) return candidates.length === 1 ? candidates[0] : undefined;
   const exact = candidates.find((request) => {
     const name = request.requesterName.trim().toLowerCase();
     return name === normalizedDestination ||
@@ -386,7 +398,7 @@ function findShelterRequestForDestination(
       .split(/[^a-z0-9]+/)
       .some((word) => destinationWords.has(word)),
   );
-  return matches.length === 1 ? matches[0] : undefined;
+  return matches.length === 1 ? matches[0] : candidates.length === 1 ? candidates[0] : undefined;
 }
 
 function loadStoredAuth(): { user: AuthenticatedUser | null; token: string | null } {
@@ -455,6 +467,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isLoadingLiveData, setIsLoadingLiveData] = useState(false);
   const [isRefreshingLiveData, setIsRefreshingLiveData] = useState(false);
   const refreshErrorReported = useRef(false);
+  const liveRefreshLock = useRef(false);
 
   const pushToast = useCallback((message: string, tone: ToastMessage['tone'] = 'success') => {
     const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -469,7 +482,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshLiveData = useCallback(async () => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || liveRefreshLock.current) return;
+    liveRefreshLock.current = true;
     setIsRefreshingLiveData(true);
     try {
       const [bundlesResponse, sheltersResponse, notificationsResponse] = await Promise.all([
@@ -528,6 +542,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : existing?.volunteerEmail,
             claimedBy: typeof bundle.claimedBy === 'string' ? bundle.claimedBy : existing?.claimedBy,
             claimedAt: typeof bundle.claimedAt === 'string' ? bundle.claimedAt : existing?.claimedAt,
+            shelterRequestId: typeof bundle.shelterRequestId === 'string'
+              ? bundle.shelterRequestId
+              : existing?.shelterRequestId,
+            routeStatus: String(bundle.effectiveStatus || bundle.status || existing?.routeStatus || '')
+              .toUpperCase()
+              .replace(/[_-]+/g, ' '),
             pickupPin:
               readPin(bundle.pickupPin, bundle.pin, bundle.PIN, bundle.pickupPIN) ??
               existing?.pickupPin ??
@@ -570,6 +590,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           sheltersById.set(id, {
             id,
             requesterName: String(shelter.name || existing?.requesterName || 'Shelter'),
+            requesterId: typeof shelter.requesterId === 'string' ? shelter.requesterId : existing?.requesterId,
+            requesterEmail: typeof shelter.requesterEmail === 'string'
+              ? shelter.requesterEmail.trim().toLowerCase()
+              : existing?.requesterEmail,
+            createdBy: typeof shelter.createdBy === 'string'
+              ? shelter.createdBy
+              : typeof shelter.requestedBy === 'string'
+                ? shelter.requestedBy
+                : existing?.createdBy,
             accountType: existing?.accountType || 'Shelter / Organisation',
             city: String(shelter.city || existing?.city || 'Rajahmundry'),
             area: String(shelter.area || existing?.area || shelter.name || 'Shelter'),
@@ -584,13 +613,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               generatePin(),
             peopleCount: Number(shelter.peopleCount) || existing?.peopleCount || 0,
             priority,
-            status: existing?.status || 'Pending',
-            submittedDate: existing?.submittedDate || 'Today',
+            status: shelter.status ? shelterRequestStatus(shelter.status) : existing?.status || 'Pending',
+            submittedDate: typeof shelter.createdAt === 'string'
+              ? new Date(shelter.createdAt).toLocaleDateString()
+              : existing?.submittedDate || 'Today',
             summary: String(shelter.summary || existing?.summary || 'Winter items requested'),
             notes: typeof shelter.notes === 'string' ? shelter.notes : existing?.notes,
-            assignedVolunteer: existing?.assignedVolunteer,
-            assignedVehicle: existing?.assignedVehicle,
-            eta: existing?.eta,
+            assignedVolunteer: typeof shelter.assignedVolunteer === 'string'
+              ? shelter.assignedVolunteer
+              : existing?.assignedVolunteer,
+            assignedVehicle: typeof shelter.assignedVehicle === 'string'
+              ? shelter.assignedVehicle
+              : existing?.assignedVehicle,
+            eta: typeof shelter.eta === 'string' ? shelter.eta : existing?.eta,
             isMine: existing?.isMine ?? false,
             timeline: existing?.timeline ?? [
               { label: 'Request submitted', detail: 'Submitted to Blanket Run', state: 'done' },
@@ -679,6 +714,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshErrorReported.current = true;
       }
     } finally {
+      liveRefreshLock.current = false;
       setIsRefreshingLiveData(false);
     }
   }, [isAuthenticated, pushToast]);
@@ -820,28 +856,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const name = String(request.name || 'Shelter');
             const blanketsNeeded = Number(request.neededBlankets) || 0;
             const jacketsNeeded = Number(request.neededJackets) || 0;
+            const existing = prev.shelterRequests.find((entry) => entry.id === String(request.shelterId));
+            const createdAt = typeof request.createdAt === 'string' ? new Date(request.createdAt) : undefined;
+            const deliveredBlankets = Number(request.fulfilledBlankets ?? request.blanketsDelivered) || 0;
+            const deliveredJackets = Number(request.fulfilledJackets ?? request.jacketsDelivered) || 0;
 
             return {
               id: String(request.shelterId),
+              requesterId: typeof request.requesterId === 'string' ? request.requesterId : undefined,
+              requesterEmail: typeof request.requesterEmail === 'string'
+                ? request.requesterEmail.trim().toLowerCase()
+                : undefined,
+              createdBy: typeof request.createdBy === 'string'
+                ? request.createdBy
+                : typeof request.requestedBy === 'string'
+                  ? request.requestedBy.trim().toLowerCase()
+                  : undefined,
               requesterName: name,
-              accountType: 'Shelter / Organisation',
-              city: 'Rajahmundry',
-              area: name,
-              coordinates: readGeoPoint(request.coordinates) ?? readGeoPoint(request),
+              accountType: String(request.requestType).toUpperCase() === 'INDIVIDUAL'
+                ? 'Individual / Family'
+                : 'Shelter / Organisation',
+              city: String(request.city || existing?.city || ''),
+              area: String(request.area || request.address || existing?.area || name),
+              coordinates: readGeoPoint(request.coordinates) ?? readGeoPoint(request) ?? existing?.coordinates,
               blanketsNeeded,
-              blanketsDelivered: 0,
+              blanketsDelivered: deliveredBlankets,
               jacketsNeeded,
-              jacketsDelivered: 0,
+              jacketsDelivered: deliveredJackets,
               deliveryPin:
-                readPin(request.deliveryPin, request.deliveryPIN, request.pin, request.PIN) ??
-                prev.shelterRequests.find((entry) => entry.id === String(request.shelterId))?.deliveryPin ??
+                readPin(request.handoverPin, request.deliveryPin, request.deliveryPIN, request.pin, request.PIN) ??
+                existing?.deliveryPin ??
                 generatePin(),
-              peopleCount: blanketsNeeded + jacketsNeeded,
+              peopleCount: Number(request.peopleCount) || blanketsNeeded + jacketsNeeded,
               priority,
-              status: 'Pending',
-              submittedDate: 'Dec 19, 2026',
-              summary: `${blanketsNeeded} blankets and ${jacketsNeeded} jackets requested`,
+              status: request.status ? shelterRequestStatus(request.status) : existing?.status || 'Pending',
+              submittedDate: createdAt && Number.isFinite(createdAt.getTime())
+                ? createdAt.toLocaleDateString()
+                : existing?.submittedDate || 'Today',
+              summary: typeof request.notes === 'string' && request.notes.trim()
+                ? request.notes
+                : `${blanketsNeeded} blankets and ${jacketsNeeded} jackets requested`,
               notes: request.notes,
+              assignedVolunteer: typeof request.assignedVolunteer === 'string'
+                ? request.assignedVolunteer
+                : existing?.assignedVolunteer,
+              assignedVehicle: typeof request.assignedVehicle === 'string'
+                ? request.assignedVehicle
+                : existing?.assignedVehicle,
+              eta: typeof request.eta === 'string' ? request.eta : existing?.eta,
               isMine: false,
               timeline: [
                 { label: 'Request submitted', detail: 'Submitted to Blanket Run', state: 'done' },
@@ -866,7 +928,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             shelterRequestsById.set(
               apiRequest.id,
               existing
-                ? { ...apiRequest, ...existing, deliveryPin: apiRequest.deliveryPin ?? existing.deliveryPin }
+                ? { ...existing, ...apiRequest, deliveryPin: apiRequest.deliveryPin ?? existing.deliveryPin }
                 : apiRequest,
             );
           }
@@ -1437,6 +1499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? {
                 ...d,
                 status: 'Claimed',
+              shelterRequestId: matchingRequest?.id,
                 pickupPin: d.pickupPin ?? pickupPin,
                 deliveryPin: d.deliveryPin ?? deliveryPin,
               }
@@ -1465,7 +1528,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ],
       }));
 
-      void blanketApi.claimBundle(target.bundleId, { volunteerId, volunteerEmail })
+      void blanketApi.claimBundle(target.bundleId, {
+        volunteerId,
+        volunteerEmail,
+        shelterRequestId: matchingRequest?.id,
+      })
         .then((response) => {
           const serverPickupPin = responsePin(response, 'pickupPin', 'pickupPIN', 'pin', 'PIN');
           const serverDeliveryPin = responsePin(response, 'deliveryPin', 'deliveryPIN', 'pin', 'PIN');
@@ -1580,6 +1647,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                           : nextStatus === 'In Transit'
                           ? 'In Transit'
                           : 'Claimed',
+                    routeStatus: nextStatus.toUpperCase(),
                     }
                   : d
               )
@@ -1658,11 +1726,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (input.vulnerableMembers ? 1 : 0) +
         (input.zeroBlankets ? 1 : 0);
       const priority: PriorityLevel = score >= 3 ? 'CRITICAL' : score >= 1 ? 'HIGH' : 'NORMAL';
-      const reqId = `REQ-${410 + data.shelterRequests.length}`;
+      const reqId = `REQ-${Date.now()}`;
       const deliveryPin = generatePin();
+      const requesterId = String(currentUser?.id || data.needHelpProfile.id).trim();
+      const requesterEmail = String(currentUser?.email || data.needHelpProfile.email).trim().toLowerCase();
+      const submittedAt = new Date();
 
       const newReq: ShelterRequest = {
         id: reqId,
+        requesterId,
+        requesterEmail,
+        createdBy: requesterId,
         requesterName: data.needHelpProfile.fullName,
         accountType: data.needHelpProfile.accountType,
         city: input.city,
@@ -1676,14 +1750,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         peopleCount: input.peopleCount,
         priority,
         status: 'Pending',
-        submittedDate: 'Dec 19, 2026',
+        submittedDate: submittedAt.toLocaleDateString(),
         summary:
           input.notes?.trim() ||
           `Request for ${input.peopleCount} people needing ${input.blankets} blankets and ${input.jackets} jackets.`,
         notes: input.notes,
         isMine: true,
         timeline: [
-          { label: 'Request Submitted', detail: 'Dec 19, 2026 · Just now', state: 'done' },
+          { label: 'Request Submitted', detail: `${submittedAt.toLocaleString()} · Just now`, state: 'done' },
           { label: 'Priority Assessed', detail: `${priority} · Auto-assessed from urgency form`, state: 'done' },
           { label: 'Awaiting Volunteer', detail: 'Matching with a nearby volunteer driver', state: 'active' },
           { label: 'Pickup Scheduled', detail: 'Pending claim', state: 'pending' },
@@ -1718,22 +1792,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void blanketApi.createShelterRequest({
         shelterId: newReq.id,
         name: newReq.requesterName,
+        requestType: data.needHelpProfile.accountType === 'Individual / Family' ? 'INDIVIDUAL' : 'SHELTER',
+        requestedBy: requesterEmail,
+        requesterId,
+        requesterEmail,
+        createdBy: requesterId,
         area: newReq.area,
         city: newReq.city,
+        state: data.needHelpProfile.state,
+        pinCode: data.needHelpProfile.pinCode,
         peopleCount: newReq.peopleCount,
         neededBlankets: newReq.blanketsNeeded,
         neededJackets: newReq.jacketsNeeded,
         priority: newReq.priority,
+        noShelterTonight: input.noShelterTonight,
+        vulnerableGroup: input.vulnerableMembers,
+        zeroBlankets: input.zeroBlankets,
         notes: newReq.notes,
         coordinates: newReq.coordinates,
         deliveryPin,
       }).then((response) => {
-        const serverDeliveryPin = responsePin(response, 'deliveryPin', 'deliveryPIN', 'pin', 'PIN');
-        if (!serverDeliveryPin) return;
+        const serverDeliveryPin = responsePin(response, 'handoverPin', 'deliveryPin', 'deliveryPIN', 'pin', 'PIN');
+        const serverRequest = response && typeof response === 'object' && 'shelter' in response
+          ? response.shelter as Record<string, unknown>
+          : undefined;
         setData((prev) => ({
           ...prev,
           shelterRequests: prev.shelterRequests.map((request) =>
-            request.id === newReq.id ? { ...request, deliveryPin: serverDeliveryPin } : request
+            request.id === newReq.id
+              ? {
+                  ...request,
+                  deliveryPin: serverDeliveryPin ?? request.deliveryPin,
+                  status: serverRequest?.status
+                    ? shelterRequestStatus(serverRequest.status)
+                    : request.status,
+                }
+              : request
           ),
         }));
       }).catch((error: unknown) => {
@@ -1746,7 +1840,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast(`Request ${reqId} submitted (${priority} priority).`);
       return newReq;
     },
-    [data.needHelpProfile.accountType, data.needHelpProfile.fullName, data.shelterRequests.length, pushToast]
+    [
+      currentUser?.email,
+      currentUser?.id,
+      data.needHelpProfile.accountType,
+      data.needHelpProfile.email,
+      data.needHelpProfile.fullName,
+      data.needHelpProfile.id,
+      data.needHelpProfile.pinCode,
+      data.needHelpProfile.state,
+      pushToast,
+    ]
   );
 
   const updateVolunteerProfile = useCallback(

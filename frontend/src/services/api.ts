@@ -51,7 +51,10 @@ export const blanketApi = {
     }),
 
   // Claim a pickup route (duplicate-free via DynamoDB condition)
-  claimBundle: (bundleId: string, volunteer: { volunteerId: string; volunteerEmail: string }) =>
+  claimBundle: (
+    bundleId: string,
+    volunteer: { volunteerId: string; volunteerEmail: string; shelterRequestId?: string },
+  ) =>
     request('/claim', {
       method: 'POST',
       body: JSON.stringify({ bundleId, ...volunteer }),

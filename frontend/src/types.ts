@@ -77,6 +77,8 @@ export interface DonationRecord {
   volunteerEmail?: string;
   claimedBy?: string;
   claimedAt?: string;
+  shelterRequestId?: string;
+  routeStatus?: string;
   date: string;
   itemType: 'Blankets' | 'Jackets' | 'Sleeping Bags';
   quantity: number;
@@ -141,6 +143,9 @@ export interface VolunteerRoute {
 
 export interface ShelterRequest {
   id: string;
+  requesterId?: string;
+  requesterEmail?: string;
+  createdBy?: string;
   requesterName: string;
   accountType: 'Shelter / Organisation' | 'Individual / Family';
   city: string;

@@ -13,7 +13,7 @@ const headers = {
 export const handler = async (event) => {
   try {
     const body = typeof event.body === "string" ? JSON.parse(event.body) : event;
-    const { bundleId, volunteerId, volunteerEmail, quantity = 1 } = body;
+    const { bundleId, volunteerId, volunteerEmail, shelterRequestId, quantity = 1 } = body;
 
     if (!bundleId || !volunteerId || !volunteerEmail) {
       return {
@@ -37,34 +37,47 @@ export const handler = async (event) => {
     const email = volunteerEmail.trim().toLowerCase();
     const nowIso = new Date().toISOString();
     const expiryCutoffIso = new Date(Date.now() - CLAIM_TTL_MS).toISOString();
+    const updateFields = [
+      "#status = :claimedStatus",
+      "volunteerId = :volunteerId",
+      "volunteerEmail = :volunteerEmail",
+      "claimedBy = :volunteerEmail",
+      "claimedAt = :now",
+      "updatedAt = :now",
+      "timeline = list_append(if_not_exists(timeline, :emptyList), :newEvent)",
+    ];
+    const expressionValues = {
+      ":reqQty": reqQty,
+      ":claimedStatus": "CLAIMED",
+      ":available": "AVAILABLE",
+      ":volunteerId": String(volunteerId).trim(),
+      ":volunteerEmail": email,
+      ":now": nowIso,
+      ":expiryCutoff": expiryCutoffIso,
+      ":emptyList": [],
+      ":newEvent": [
+        {
+          step: "CLAIMED",
+          label: `Claimed by Volunteer (${email})`,
+          timestamp: nowIso,
+          completed: true,
+        },
+      ],
+    };
+    if (typeof shelterRequestId === "string" && shelterRequestId.trim()) {
+      updateFields.push("shelterRequestId = :shelterRequestId");
+      expressionValues[":shelterRequestId"] = shelterRequestId.trim();
+    }
 
     const res = await docClient.send(
       new UpdateCommand({
         TableName: TABLE_NAME,
         Key: { bundleId },
-        UpdateExpression:
-          "SET #status = :claimedStatus, volunteerId = :volunteerId, volunteerEmail = :volunteerEmail, claimedBy = :volunteerEmail, claimedAt = :now, updatedAt = :now, timeline = list_append(if_not_exists(timeline, :emptyList), :newEvent)",
+        UpdateExpression: `SET ${updateFields.join(", ")}`,
         ConditionExpression:
           "attribute_exists(bundleId) AND quantity >= :reqQty AND (attribute_not_exists(donorEmail) OR donorEmail <> :volunteerEmail) AND (#status = :available OR (#status = :claimedStatus AND claimedAt < :expiryCutoff))",
         ExpressionAttributeNames: { "#status": "status" },
-        ExpressionAttributeValues: {
-          ":reqQty": reqQty,
-          ":claimedStatus": "CLAIMED",
-          ":available": "AVAILABLE",
-          ":volunteerId": String(volunteerId).trim(),
-          ":volunteerEmail": email,
-          ":now": nowIso,
-          ":expiryCutoff": expiryCutoffIso,
-          ":emptyList": [],
-          ":newEvent": [
-            {
-              step: "CLAIMED",
-              label: `Claimed by Volunteer (${email})`,
-              timestamp: nowIso,
-              completed: true,
-            },
-          ],
-        },
+        ExpressionAttributeValues: expressionValues,
         ReturnValues: "ALL_NEW",
       })
     );

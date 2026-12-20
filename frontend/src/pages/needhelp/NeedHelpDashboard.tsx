@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckSquare,
@@ -18,9 +18,21 @@ import { RoutePreviewMap } from '../../components/StylizedMap';
 import { Modal } from '../../components/Modal';
 import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
 import { distanceInKm, isValidGeoPoint } from '../../utils/location';
+import { filterShelterRequestsForUser, trackShelterRequest } from '../../utils/shelterRequestTracking';
 
 export const NeedHelpDashboard: React.FC = () => {
-  const { needHelpProfile, shelterRequests, hubs, setView, openDirections, pushToast } = useApp();
+  const {
+    currentUser,
+    donations,
+    isAuthenticated,
+    needHelpProfile,
+    refreshLiveData,
+    shelterRequests,
+    hubs,
+    setView,
+    openDirections,
+    pushToast,
+  } = useApp();
   const [guidelinesOpen, setGuidelinesOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [receiptReq, setReceiptReq] = useState<ShelterRequest | null>(null);
@@ -42,12 +54,28 @@ export const NeedHelpDashboard: React.FC = () => {
   ]);
   const { location: userLocation } = useResolvedLocation(profileLocationQuery, pushToast);
   const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
-  const myRequests = shelterRequests.filter((r) => r.isMine);
-  const activeRequest = myRequests.find((request) => request.status !== 'Delivered');
-  const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library')) ?? locatedHubs[0];
+  const trackedRequests = useMemo(() => {
+    const ownedRequests = filterShelterRequestsForUser(shelterRequests, [
+      currentUser?.id,
+      currentUser?.email,
+      needHelpProfile.id,
+      needHelpProfile.email,
+    ]);
+    return ownedRequests.map((request) => trackShelterRequest(request, donations));
+  }, [shelterRequests, donations, currentUser?.id, currentUser?.email, needHelpProfile.id, needHelpProfile.email]);
+  const myRequests = trackedRequests.map((tracked) => tracked.request);
+  const activeTracking = trackedRequests.find((tracked) => tracked.status !== 'Delivered');
+  const activeRequest = activeTracking?.request;
+  const activeBundle = activeTracking?.activeBundle;
+  const routeHub = locatedHubs.find((hub) => hub.name === activeBundle?.hubName)
+    ?? locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library'))
+    ?? locatedHubs[0];
   const requestCoordinates = activeRequest?.coordinates ?? userLocation?.coordinates;
+  const routeOriginCoordinates = activeBundle?.hubCoordinates ?? routeHub?.coordinates;
+  const routeDestinationCoordinates = activeBundle?.destinationCoordinates ?? requestCoordinates;
+  const routeOriginLabel = activeBundle?.hubName || routeHub?.name || 'Collection Hub';
   const requestAddress = activeRequest
-    ? `${activeRequest.area}, ${activeRequest.city}, ${needHelpProfile.state}`
+    ? activeBundle?.destination || `${activeRequest.area}, ${activeRequest.city}, ${needHelpProfile.state}`
     : needHelpProfile.fullAddress || `${needHelpProfile.area}, ${needHelpProfile.city}, ${needHelpProfile.state}`;
   const nearbyHubs = useMemo(() => {
     if (!isValidGeoPoint(userLocation?.coordinates)) return [];
@@ -58,8 +86,8 @@ export const NeedHelpDashboard: React.FC = () => {
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }, [locatedHubs, userLocation]);
-  const routeDistance = isValidGeoPoint(routeHub?.coordinates) && isValidGeoPoint(requestCoordinates)
-    ? distanceInKm(routeHub.coordinates, requestCoordinates)
+  const routeDistance = isValidGeoPoint(routeOriginCoordinates) && isValidGeoPoint(routeDestinationCoordinates)
+    ? distanceInKm(routeOriginCoordinates, routeDestinationCoordinates)
     : undefined;
   const activeCount = myRequests.filter((r) => r.status !== 'Delivered').length;
   const totalItems = myRequests.reduce((a, r) => a + r.blanketsNeeded + r.jacketsNeeded, 0);
@@ -67,7 +95,13 @@ export const NeedHelpDashboard: React.FC = () => {
   const totalJackets = myRequests.reduce((a, r) => a + r.jacketsNeeded, 0);
   const completedCount = myRequests.filter((r) => r.status === 'Delivered').length;
 
-  const firstName = needHelpProfile.fullName.split(' ')[0] || 'Sarah';
+  const firstName = needHelpProfile.fullName.split(' ')[0] || 'there';
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const refreshTimer = window.setInterval(() => void refreshLiveData(), 15000);
+    return () => window.clearInterval(refreshTimer);
+  }, [isAuthenticated, refreshLiveData]);
 
   const copyDeliveryPin = async (pin: string) => {
     try {
@@ -182,7 +216,16 @@ export const NeedHelpDashboard: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F4ECE4] text-[12.5px]">
-                    {myRequests.slice(0, 4).map((r) => (
+                    {myRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-[#6B7280]">
+                          No requests yet. Submit a request to track its progress here.
+                        </td>
+                      </tr>
+                    ) : myRequests.slice(0, 4).map((r) => {
+                      const tracked = trackedRequests.find((item) => item.request.id === r.id);
+                      const bundle = tracked?.activeBundle;
+                      return (
                       <tr key={r.id}>
                         <td className="py-3 pr-2 font-mono font-semibold text-[#152033]">{r.id}</td>
                         <td className="py-3 pr-2 text-[#4A5568] whitespace-nowrap">{r.submittedDate}</td>
@@ -226,14 +269,12 @@ export const NeedHelpDashboard: React.FC = () => {
                           {r.status === 'In Transit' ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                openDirections(
-                                  `${r.area}, ${r.city}`,
-                                  routeHub?.name || 'Central Library Drop-Off',
-                                  r.coordinates,
-                                  routeHub?.coordinates,
-                                )
-                              }
+                              onClick={() => openDirections(
+                                bundle?.destination || `${r.area}, ${r.city}`,
+                                bundle?.hubName || routeHub?.name || 'Collection Hub',
+                                bundle?.destinationCoordinates ?? r.coordinates,
+                                bundle?.hubCoordinates ?? routeHub?.coordinates,
+                              )}
                               className="px-3 py-1.5 rounded-lg bg-[#E85D2A] hover:bg-[#D14D1E] text-white text-[11.5px] font-semibold whitespace-nowrap cursor-pointer"
                             >
                               Track Live
@@ -257,7 +298,8 @@ export const NeedHelpDashboard: React.FC = () => {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -324,21 +366,26 @@ export const NeedHelpDashboard: React.FC = () => {
                 </button>
               </div>
               <div className="space-y-3.5">
-                {myRequests
-                  .filter((r) => r.status === 'In Transit' || r.status === 'Pickup Scheduled')
+                {trackedRequests
+                  .filter((tracked) => tracked.bundles.some((bundle) =>
+                    bundle.status === 'Claimed' || bundle.status === 'In Transit',
+                  ))
                   .slice(0, 2)
-                  .map((r) => {
-                    const enRoute = r.status === 'In Transit';
+                  .map((tracked) => {
+                    const r = tracked.request;
+                    const bundle = tracked.activeBundle;
+                    if (!bundle) return null;
+                    const bundleStatus = bundle.routeStatus || bundle.status;
+                    const enRoute = bundleStatus === 'IN TRANSIT' || bundleStatus === 'In Transit';
                     return (
                       <div key={r.id} className="rounded-xl border border-[#EDE1D6] bg-[#FFFDFB] p-4">
                         <p className="text-[14.5px] font-bold text-[#152033]">
                           {enRoute
-                            ? `${r.blanketsNeeded} Blankets on the Way`
-                            : `${r.jacketsNeeded + r.blanketsNeeded} Items Claimed`}
+                            ? `${bundle.quantity} ${bundle.itemType} on the Way`
+                            : `${bundle.quantity} ${bundle.itemType} Claimed`}
                         </p>
                         <p className="text-[12.5px] text-[#4A5568] mt-0.5">
-                          Volunteer: {r.assignedVolunteer?.split(' (')[0] || 'Ravi Kumar'} · Status:{' '}
-                          {enRoute ? 'En Route' : 'Pickup Scheduled'}
+                          Volunteer: {bundle.volunteerEmail || bundle.claimedBy || 'Assigned'} · Status: {bundleStatus}
                         </p>
                         {r.deliveryPin && (
                           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -362,7 +409,7 @@ export const NeedHelpDashboard: React.FC = () => {
 
                         <div className="mt-4 flex items-center gap-2 text-[11.5px] text-[#4A5568]">
                           <span className="whitespace-nowrap font-medium text-[#152033]">
-                            {enRoute ? 'Hub Picked Up' : 'Hub Scheduled'}
+                            {bundleStatus === 'PICKED UP' || enRoute ? 'Hub Picked Up' : 'Hub Scheduled'}
                           </span>
                           <span className="w-2.5 h-2.5 rounded-full bg-[#152033] shrink-0" />
                           <span className={`flex-1 h-[2px] ${enRoute ? 'bg-[#152033]' : 'bg-[#DDD5CD]'}`} />
@@ -378,9 +425,28 @@ export const NeedHelpDashboard: React.FC = () => {
                           <span className="whitespace-nowrap">Delivery</span>
                           <span className="w-2.5 h-2.5 rounded-full bg-white border border-[#CBD5E1] shrink-0" />
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => openDirections(
+                            bundle.destination || `${r.area}, ${r.city}`,
+                            bundle.hubName,
+                            bundle.destinationCoordinates ?? r.coordinates,
+                            bundle.hubCoordinates,
+                          )}
+                          className="mt-4 w-full rounded-lg bg-[#152033] px-3 py-2 text-[12px] font-semibold text-white cursor-pointer"
+                        >
+                          View Live Route
+                        </button>
                       </div>
                     );
                   })}
+                {trackedRequests.every((tracked) =>
+                  !tracked.bundles.some((bundle) => bundle.status === 'Claimed' || bundle.status === 'In Transit'),
+                ) && (
+                  <p className="rounded-xl border border-dashed border-[#E2D6CB] py-6 text-center text-sm text-[#6B7280]">
+                    {myRequests.length === 0 ? 'No requests yet' : 'No active deliveries yet'}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -435,10 +501,10 @@ export const NeedHelpDashboard: React.FC = () => {
         subtitle={`Route preview from ${routeHub?.name || 'Central Library Hub'} to ${requestAddress}.`}
       >
         <RoutePreviewMap
-          fromLabel="Central Library Hub"
+          fromLabel={routeOriginLabel}
           toLabel={requestAddress}
-          originCoordinates={routeHub?.coordinates}
-          destinationCoordinates={requestCoordinates}
+          originCoordinates={routeOriginCoordinates}
+          destinationCoordinates={routeDestinationCoordinates}
           heightClass="h-56"
         />
         {routeDistance !== undefined && (
@@ -451,9 +517,9 @@ export const NeedHelpDashboard: React.FC = () => {
           onClick={() =>
             openDirections(
               requestAddress,
-              routeHub?.name || 'Central Library Drop-Off',
-              requestCoordinates,
-              routeHub?.coordinates,
+              routeOriginLabel,
+              routeDestinationCoordinates,
+              routeOriginCoordinates,
             )
           }
           className="mt-4 w-full py-2.5 rounded-lg bg-[#152033] text-white text-sm font-semibold cursor-pointer"

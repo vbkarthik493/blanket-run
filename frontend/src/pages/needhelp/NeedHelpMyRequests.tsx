@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardList,
@@ -12,13 +12,34 @@ import { StatusLabel, WinterAtmosphere, toneForStatus } from '../../components/B
 import { RoutePreviewMap } from '../../components/StylizedMap';
 import { useLocatedCollectionHubs, useResolvedLocation } from '../../hooks/useLocationData';
 import { distanceInKm, isValidGeoPoint } from '../../utils/location';
+import { filterShelterRequestsForUser, trackShelterRequest } from '../../utils/shelterRequestTracking';
 
 export const NeedHelpMyRequests: React.FC = () => {
-  const { shelterRequests, needHelpProfile, hubs, setView, openDirections, pushToast } = useApp();
-  const myRequests = useMemo(() => shelterRequests.filter((r) => r.isMine), [shelterRequests]);
+  const {
+    currentUser,
+    donations,
+    isAuthenticated,
+    needHelpProfile,
+    refreshLiveData,
+    shelterRequests,
+    hubs,
+    setView,
+    openDirections,
+    pushToast,
+  } = useApp();
+  const trackedRequests = useMemo(() => {
+    const ownedRequests = filterShelterRequestsForUser(shelterRequests, [
+      currentUser?.id,
+      currentUser?.email,
+      needHelpProfile.id,
+      needHelpProfile.email,
+    ]);
+    return ownedRequests.map((request) => trackShelterRequest(request, donations));
+  }, [shelterRequests, donations, currentUser?.id, currentUser?.email, needHelpProfile.id, needHelpProfile.email]);
+  const myRequests = useMemo(() => trackedRequests.map((tracked) => tracked.request), [trackedRequests]);
 
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string>(myRequests[0]?.id || 'REQ-402');
+  const [selectedId, setSelectedId] = useState('');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -32,6 +53,8 @@ export const NeedHelpMyRequests: React.FC = () => {
   }, [myRequests, query]);
 
   const selected = myRequests.find((r) => r.id === selectedId) ?? filtered[0] ?? myRequests[0];
+  const selectedTracking = trackedRequests.find((tracked) => tracked.request.id === selected?.id);
+  const activeBundle = selectedTracking?.activeBundle;
   const requestLocationQuery = useMemo(() => ({
     coordinates: selected?.coordinates,
     address: selected
@@ -53,11 +76,28 @@ export const NeedHelpMyRequests: React.FC = () => {
   ]);
   const { location: requestLocation } = useResolvedLocation(requestLocationQuery, pushToast, false);
   const locatedHubs = useLocatedCollectionHubs(hubs, pushToast);
-  const routeHub = locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library')) ?? locatedHubs[0];
+  const routeHub = locatedHubs.find((hub) => hub.name === activeBundle?.hubName)
+    ?? locatedHubs.find((hub) => hub.name.toLowerCase().includes('central library'))
+    ?? locatedHubs[0];
   const requestCoordinates = selected?.coordinates ?? requestLocation?.coordinates;
-  const routeDistance = isValidGeoPoint(routeHub?.coordinates) && isValidGeoPoint(requestCoordinates)
-    ? distanceInKm(routeHub.coordinates, requestCoordinates)
+  const routeOriginCoordinates = activeBundle?.hubCoordinates ?? routeHub?.coordinates;
+  const routeDestinationCoordinates = activeBundle?.destinationCoordinates ?? requestCoordinates;
+  const routeOriginLabel = activeBundle?.hubName || routeHub?.name || 'Collection Hub';
+  const routeDestination = activeBundle?.destination || (selected ? `${selected.area}, ${selected.city}` : '');
+  const routeDistance = isValidGeoPoint(routeOriginCoordinates) && isValidGeoPoint(routeDestinationCoordinates)
+    ? distanceInKm(routeOriginCoordinates, routeDestinationCoordinates)
     : undefined;
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const refreshTimer = window.setInterval(() => void refreshLiveData(), 15000);
+    return () => window.clearInterval(refreshTimer);
+  }, [isAuthenticated, refreshLiveData]);
+  useEffect(() => {
+    if (myRequests.length > 0 && !myRequests.some((request) => request.id === selectedId)) {
+      setSelectedId(myRequests[0].id);
+    }
+  }, [myRequests, selectedId]);
 
   const pendingCount = myRequests.filter(
     (r) => r.status === 'Pending' || r.status === 'Pickup Scheduled'
@@ -140,7 +180,15 @@ export const NeedHelpMyRequests: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F4ECE4] text-[12.5px]">
-                    {filtered.map((r) => {
+                    {filtered.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-[#6B7280]">
+                          {myRequests.length === 0
+                            ? 'No requests yet. Submit a request to see it here.'
+                            : 'No requests match your search.'}
+                        </td>
+                      </tr>
+                    ) : filtered.map((r) => {
                       const isSel = selected?.id === r.id;
                       return (
                         <tr
@@ -319,10 +367,10 @@ export const NeedHelpMyRequests: React.FC = () => {
                       </div>
                     )}
                     <RoutePreviewMap
-                      fromLabel={routeHub?.name || 'Central Library Drop-Off'}
-                      toLabel={`${selected.area}, ${selected.city}`}
-                      originCoordinates={routeHub?.coordinates}
-                      destinationCoordinates={requestCoordinates}
+                      fromLabel={routeOriginLabel}
+                      toLabel={routeDestination}
+                      originCoordinates={routeOriginCoordinates}
+                      destinationCoordinates={routeDestinationCoordinates}
                       compact
                       heightClass="h-40"
                     />
@@ -334,10 +382,10 @@ export const NeedHelpMyRequests: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openDirections(
-                        `${selected.area}, ${selected.city}`,
-                        routeHub?.name || 'Central Library Drop-Off',
-                        requestCoordinates,
-                        routeHub?.coordinates,
+                        routeDestination,
+                        routeOriginLabel,
+                        routeDestinationCoordinates,
+                        routeOriginCoordinates,
                       )}
                       className="mt-1 w-full py-2.5 rounded-lg bg-[#152033] text-white text-[12.5px] font-semibold cursor-pointer"
                     >
