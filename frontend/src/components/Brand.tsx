@@ -161,6 +161,7 @@ export const StatusLabel: React.FC<{
 export function toneForStatus(status: string): 'green' | 'amber' | 'blue' | 'red' | 'neutral' {
   const s = status.toLowerCase();
   if (s.includes('critical')) return 'red';
+  if (s.includes('closed')) return 'red';
   if (s.includes('delivered') || s.includes('open') || s.includes('ready') || s === 'available' || s.includes('active')) return 'green';
   if (s.includes('high') || s.includes('claimed') || s.includes('picked up') || s.includes('closing') || s.includes('scheduled') || s.includes('moderate') || s.includes('urgent')) return 'amber';
   if (s.includes('transit') || s.includes('partial') || s.includes('normal')) return 'blue';

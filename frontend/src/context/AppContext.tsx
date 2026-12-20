@@ -789,6 +789,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               name,
               city,
               state: String(point.state || existingHub?.state || 'Andhra Pradesh'),
+              area: point.area || point.locality
+                ? String(point.area || point.locality)
+                : existingHub?.area,
+              pinCode: String(
+                point.pinCode ||
+                point.pin_code ||
+                point.pincode ||
+                point.postalCode ||
+                point.zipCode ||
+                existingHub?.pinCode ||
+                '',
+              ),
               address,
               coordinates:
                 readGeoPoint(point.coordinates) ??
@@ -800,7 +812,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               jackets: Number(point.jackets) || 0,
               sleepingBags: Number(point.sleepingBags) || 0,
               distanceKm: Number(point.distanceKm) || 1.5,
-              status: point.status === 'Closing Soon' ? 'Closing Soon' : 'Open Now',
+              status: point.status === 'Closed'
+                ? 'Closed'
+                : point.status === 'Closing Soon'
+                  ? 'Closing Soon'
+                  : 'Open Now',
               acceptedItems: Array.isArray(point.acceptedItems) ? point.acceptedItems : ['Blankets'],
               notes: point.notes,
               mapX: Number(point.mapX) || 25 + ((index * 17) % 55),

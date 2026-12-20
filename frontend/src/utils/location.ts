@@ -1,9 +1,41 @@
-import { GeoPoint } from '../types';
+import type { GeoPoint } from '../types';
 
 const EARTH_RADIUS_KM = 6371;
 const geocodeCache = new Map<string, Promise<GeoPoint | undefined>>();
 let nominatimQueue: Promise<void> = Promise.resolve();
 let lastNominatimRequestAt = 0;
+let cachedGpsCoordinates: { coordinates: GeoPoint; capturedAt: number } | undefined;
+
+export interface AddressLocationQuery {
+  address?: string;
+  area?: string;
+  city?: string;
+  state?: string;
+  pinCode?: string;
+}
+
+export interface ResolvedLocation {
+  coordinates: GeoPoint;
+  approximate: boolean;
+}
+
+const CITY_COORDINATES: Record<string, GeoPoint> = {
+  tuni: { lat: 17.359, lng: 82.546 },
+  payakaraopeta: { lat: 17.401, lng: 82.565 },
+  payakaraopetaandhra: { lat: 17.401, lng: 82.565 },
+  rajahmundry: { lat: 17.0005, lng: 81.804 },
+  rajamahendravaram: { lat: 17.0005, lng: 81.804 },
+  kakinada: { lat: 16.9891, lng: 82.2475 },
+  vijayawada: { lat: 16.5062, lng: 80.648 },
+};
+
+const PIN_CODE_COORDINATES: Record<string, GeoPoint> = {
+  '531126': { lat: 17.401, lng: 82.565 },
+  '533001': { lat: 16.9891, lng: 82.2475 },
+  '533101': { lat: 17.0005, lng: 81.804 },
+  '533401': { lat: 17.359, lng: 82.546 },
+  '520001': { lat: 16.5062, lng: 80.648 },
+};
 
 export function isValidGeoPoint(point: GeoPoint | undefined): point is GeoPoint {
   return Boolean(
@@ -15,6 +47,19 @@ export function isValidGeoPoint(point: GeoPoint | undefined): point is GeoPoint 
     point.lng >= -180 &&
     point.lng <= 180,
   );
+}
+
+export function rememberGpsCoordinates(coordinates: GeoPoint): void {
+  if (isValidGeoPoint(coordinates)) {
+    cachedGpsCoordinates = { coordinates, capturedAt: Date.now() };
+  }
+}
+
+export function getCachedGpsCoordinates(maxAgeMs = 15 * 60 * 1000): GeoPoint | undefined {
+  if (!cachedGpsCoordinates || Date.now() - cachedGpsCoordinates.capturedAt > maxAgeMs) {
+    return undefined;
+  }
+  return cachedGpsCoordinates.coordinates;
 }
 
 function toGeoPoint(lat: number, lng: number): GeoPoint | undefined {
@@ -81,6 +126,53 @@ export function geocodeAddress(address: string): Promise<GeoPoint | undefined> {
   geocodeCache.set(cacheKey, request);
   void request.catch(() => geocodeCache.delete(cacheKey));
   return request;
+}
+
+export async function resolveAddressCoordinates(
+  location: AddressLocationQuery,
+): Promise<ResolvedLocation | undefined> {
+  const normalize = (value: string | undefined) => value?.trim().replace(/\s+/g, ' ') ?? '';
+  const address = normalize(location.address);
+  const area = normalize(location.area);
+  const city = normalize(location.city);
+  const state = normalize(location.state);
+  const pinCode = normalize(location.pinCode);
+  const localityQuery = [area, city, state, pinCode, 'India'].filter(Boolean).join(', ');
+  const cityQuery = [city, state, 'India'].filter(Boolean).join(', ');
+  const postalQuery = pinCode ? `${pinCode}, India` : '';
+  const candidates = [
+    { query: address, approximate: false },
+    { query: localityQuery, approximate: true },
+    { query: cityQuery, approximate: true },
+    { query: postalQuery, approximate: true },
+  ].filter((candidate, index, all) =>
+    candidate.query &&
+    all.findIndex((other) => other.query.toLowerCase() === candidate.query.toLowerCase()) === index
+  );
+
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const coordinates = await geocodeAddress(candidate.query);
+      if (coordinates) return { coordinates, approximate: candidate.approximate };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const normalizedPinCode = pinCode.replace(/\D/g, '');
+  const normalizedCity = city.toLowerCase().replace(/[^a-z]/g, '');
+  const cityFallback = Object.entries(CITY_COORDINATES)
+    .find(([name]) => normalizedCity.startsWith(name))?.[1];
+  const fallbackCoordinates =
+    PIN_CODE_COORDINATES[normalizedPinCode] ||
+    cityFallback;
+
+  if (fallbackCoordinates) {
+    return { coordinates: fallbackCoordinates, approximate: true };
+  }
+  if (lastError) throw lastError;
+  return undefined;
 }
 
 export function distanceInKm(from: GeoPoint, to: GeoPoint): number {

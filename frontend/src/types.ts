@@ -38,11 +38,15 @@ export interface GeoPoint {
   lng: number;
 }
 
+export type CollectionPointStatus = 'Open Now' | 'Closing Soon' | 'Closed';
+
 export interface CollectionHub {
   id: string;
   name: string;
   city: string;
   state?: string;
+  area?: string;
+  pinCode?: string;
   address: string;
   coordinates?: GeoPoint;
   hours: string;
@@ -51,7 +55,7 @@ export interface CollectionHub {
   jackets: number;
   sleepingBags: number;
   distanceKm: number;
-  status: 'Open Now' | 'Closing Soon';
+  status: CollectionPointStatus;
   acceptedItems: ('Blankets' | 'Jackets' | 'Sleeping Bags')[];
   notes?: string;
   mapX: number; // 0..100 percentage position on vector map

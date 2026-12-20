@@ -113,6 +113,12 @@ export const HubVectorMap: React.FC<{
         {hubs.map((hub) => {
           const isSelected = hub.id === selectedHubId;
           const isClosing = hub.status === 'Closing Soon';
+          const isClosed = hub.status === 'Closed';
+          const markerColor = isClosed
+            ? 'bg-[#6B7280]'
+            : isClosing
+              ? 'bg-[#D97706]'
+              : 'bg-[#16A34A]';
           return (
             <button
               key={hub.id}
@@ -120,12 +126,12 @@ export const HubVectorMap: React.FC<{
               onClick={() => onSelectHub?.(hub)}
               style={{ left: `${hub.mapX}%`, top: `${hub.mapY}%` }}
               className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center group cursor-pointer focus:outline-none"
-              title={`${hub.name} (${hub.city})`}
+              title={`${hub.name} (${hub.city}) - ${hub.status}`}
             >
               <span
                 className={`flex items-center justify-center rounded-full shadow-md transition-transform ${
                   isSelected ? 'scale-125' : 'group-hover:scale-110'
-                } ${isClosing ? 'bg-[#D97706]' : 'bg-[#E85D2A]'} text-white p-1.5 border-2 border-white`}
+                } ${markerColor} text-white p-1.5 border-2 border-white`}
               >
                 <MapPin className="w-3.5 h-3.5" />
               </span>
