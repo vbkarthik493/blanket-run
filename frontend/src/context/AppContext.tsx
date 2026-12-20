@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   AppView,
   AvailablePickup,
@@ -228,6 +228,7 @@ interface AppContextValue {
 
   hubs: CollectionHub[];
   donations: DonationRecord[];
+  donorDonations: DonationRecord[];
   pickups: AvailablePickup[];
   volunteerRoutes: VolunteerRoute[];
   shelterRequests: ShelterRequest[];
@@ -366,6 +367,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authToken, setAuthToken] = useState<string | null>(storedAuth.token);
   const isAuthenticated = currentUser !== null;
   const activeRole = currentUser?.role ?? null;
+  const donorDonations = useMemo(() => {
+    if (currentUser?.role !== 'donor') return [];
+    const identifiers = new Set(
+      [currentUser.id, currentUser.email]
+        .filter((identifier): identifier is string => Boolean(identifier?.trim()))
+        .map((identifier) => identifier.trim().toLowerCase()),
+    );
+    return data.donations.filter((donation) =>
+      [donation.donorId, donation.donorEmail, donation.createdBy].some(
+        (identifier) =>
+          typeof identifier === 'string' && identifiers.has(identifier.trim().toLowerCase()),
+      ),
+    );
+  }, [currentUser, data.donations]);
   const [authInitialTab, setAuthInitialTab] = useState<'signin' | 'signup'>('signin');
   const [authInitialRole, setAuthInitialRole] = useState<UserRole>('donor');
   const [selectedDonateHubId, setSelectedDonateHubId] = useState<string | null>(null);
@@ -437,6 +452,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               readGeoPoint(bundle.hubCoordinates) ??
               readGeoPoint(bundle.coordinates) ??
               existing?.hubCoordinates,
+            donorId: typeof bundle.donorId === 'string' ? bundle.donorId : existing?.donorId,
+            donorEmail: typeof bundle.donorEmail === 'string' ? bundle.donorEmail : existing?.donorEmail,
+            createdBy: typeof bundle.createdBy === 'string' ? bundle.createdBy : existing?.createdBy,
             pickupPin:
               readPin(bundle.pickupPin, bundle.pin, bundle.PIN, bundle.pickupPIN) ??
               existing?.pickupPin ??
@@ -1055,8 +1073,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nextNum = 106 + data.donations.length;
       const nowLabel = 'Dec 19, 2026';
       const pickupPin = generatePin();
+      const donorEmail = currentUser?.email.trim().toLowerCase() ?? '';
+      const donorId = currentUser?.id?.trim() || donorEmail;
       const newDonation: DonationRecord = {
         id: `B-${nextNum}`,
+        donorId,
+        donorEmail,
+        createdBy: donorId,
         date: nowLabel,
         itemType,
         quantity,
@@ -1135,6 +1158,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         itemType,
         quantity,
         status: 'AVAILABLE',
+        donorId,
+        donorEmail,
+        createdBy: donorId,
+        donorName: currentUser?.name ?? data.donorProfile.fullName,
         notes,
         pin: pickupPin,
         pickupPin,
@@ -1175,7 +1202,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushToast(`Donation ${newDonation.id} registered at ${hub.name}.`);
       return newDonation;
     },
-    [data.donations.length, data.hubs, pushToast]
+    [currentUser, data.donations.length, data.donorProfile.fullName, data.hubs, pushToast]
   );
 
   const addCollectionPoint = useCallback(
@@ -1721,6 +1748,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedDonateHubId,
         hubs: data.hubs,
         donations: data.donations,
+        donorDonations,
         pickups: data.pickups,
         volunteerRoutes: data.volunteerRoutes,
         shelterRequests: data.shelterRequests,

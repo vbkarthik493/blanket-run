@@ -14,13 +14,13 @@ import { LocationAutocomplete } from '../../components/LocationAutocomplete';
 const FILTERS = ['All', 'Available', 'Ready for Pickup', 'Claimed', 'In Transit', 'Delivered'] as const;
 
 export const DonorMyDonations: React.FC = () => {
-  const { donations, setView, openDirections } = useApp();
+  const { donorDonations, setView, openDirections } = useApp();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<(typeof FILTERS)[number]>('All');
-  const [selectedId, setSelectedId] = useState<string>(donations[0]?.id || 'B-103');
+  const [selectedId, setSelectedId] = useState<string>(donorDonations[0]?.id || '');
 
   const filtered = useMemo(() => {
-    return donations.filter((d) => {
+    return donorDonations.filter((d) => {
       const matchStatus = statusFilter === 'All' || d.status === statusFilter;
       const q = query.trim().toLowerCase();
       const locationTerms = q.split(',').map((term) => term.trim()).filter(Boolean);
@@ -34,18 +34,18 @@ export const DonorMyDonations: React.FC = () => {
         );
       return matchStatus && matchQuery;
     });
-  }, [donations, query, statusFilter]);
+  }, [donorDonations, query, statusFilter]);
 
-  const selected = donations.find((d) => d.id === selectedId) ?? filtered[0] ?? donations[0];
+  const selected = donorDonations.find((d) => d.id === selectedId) ?? filtered[0] ?? donorDonations[0];
 
   const totalBlankets =
-    donations.filter((d) => d.itemType === 'Blankets').reduce((acc, d) => acc + d.quantity, 0) + 32;
+    donorDonations.filter((d) => d.itemType === 'Blankets').reduce((acc, d) => acc + d.quantity, 0);
   const totalJackets =
-    donations.filter((d) => d.itemType === 'Jackets').reduce((acc, d) => acc + d.quantity, 0) + 14;
-  const inTransitCount = donations.filter((d) => d.status === 'In Transit').length + 2;
+    donorDonations.filter((d) => d.itemType === 'Jackets').reduce((acc, d) => acc + d.quantity, 0);
+  const inTransitCount = donorDonations.filter((d) => d.status === 'In Transit').length;
   const readyCount =
-    donations.filter((d) => d.status === 'Ready for Pickup' || d.status === 'Available').length + 3;
-  const deliveredCount = donations.filter((d) => d.status === 'Delivered').length + 10;
+    donorDonations.filter((d) => d.status === 'Ready for Pickup' || d.status === 'Available').length;
+  const deliveredCount = donorDonations.filter((d) => d.status === 'Delivered').length;
 
   return (
     <WinterAtmosphere>
@@ -95,7 +95,7 @@ export const DonorMyDonations: React.FC = () => {
         {/* 4 Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {[
-            { label: 'Total Donations', val: donations.length + 14, icon: <Gift className="w-5 h-5 text-[#152033]" /> },
+            { label: 'Total Donations', val: donorDonations.length, icon: <Gift className="w-5 h-5 text-[#152033]" /> },
             { label: 'In Transit', val: inTransitCount, icon: <Truck className="w-5 h-5 text-[#152033]" /> },
             { label: 'Ready for Pickup', val: readyCount, icon: <Package className="w-5 h-5 text-[#152033]" /> },
             { label: 'Completed Deliveries', val: deliveredCount, icon: <CheckCircle2 className="w-5 h-5 text-[#152033]" /> },
@@ -163,7 +163,9 @@ export const DonorMyDonations: React.FC = () => {
                     {filtered.length === 0 && (
                       <tr>
                         <td colSpan={6} className="py-10 text-center text-sm text-[#6B7280]">
-                          No donations match your current filter.
+                          {donorDonations.length === 0
+                            ? 'No donations yet.'
+                            : 'No donations match your current filter.'}
                         </td>
                       </tr>
                     )}
@@ -173,7 +175,7 @@ export const DonorMyDonations: React.FC = () => {
 
               <div className="flex items-center justify-between pt-4 mt-2 border-t border-[#F4ECE4] text-[12.5px] text-[#6B7280]">
                 <span className="tabular-nums">
-                  Showing {filtered.length} of {donations.length} recent records
+                  Showing {filtered.length} of {donorDonations.length} donations
                 </span>
                 <button
                   type="button"

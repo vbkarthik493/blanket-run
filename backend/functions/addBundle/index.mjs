@@ -18,8 +18,10 @@ export const handler = async (event) => {
       quantity,
       collectionPoint,
       city = "",
+      donorId = "",
       donorEmail = "",
       donorName = "",
+      createdBy = "",
       notes = "",
     } = body;
 
@@ -33,6 +35,24 @@ export const handler = async (event) => {
       };
     }
 
+    const normalizedDonorEmail =
+      typeof donorEmail === "string" ? donorEmail.trim().toLowerCase() : "";
+    if (!normalizedDonorEmail) {
+      return {
+        statusCode: 400,
+        headers,
+        body: JSON.stringify({ error: "donorEmail is required" }),
+      };
+    }
+
+    const normalizedDonorId =
+      typeof donorId === "string" && donorId.trim()
+        ? donorId.trim()
+        : normalizedDonorEmail;
+    const normalizedCreatedBy =
+      typeof createdBy === "string" && createdBy.trim()
+        ? createdBy.trim()
+        : normalizedDonorId;
     const nowIso = new Date().toISOString();
     const item = {
       bundleId: `B-${Date.now().toString().slice(-5)}`,
@@ -40,8 +60,10 @@ export const handler = async (event) => {
       quantity: Number(quantity),
       collectionPoint: collectionPoint.trim(),
       city: city.trim(),
-      donorEmail: donorEmail.trim().toLowerCase(),
+      donorId: normalizedDonorId,
+      donorEmail: normalizedDonorEmail,
       donorName: donorName.trim(),
+      createdBy: normalizedCreatedBy,
       notes: notes.trim(),
       status: "AVAILABLE",
       claimedBy: "",

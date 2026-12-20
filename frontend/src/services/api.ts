@@ -34,6 +34,10 @@ export const blanketApi = {
     itemType: string;
     quantity: number;
     status: string;
+    donorId: string;
+    donorEmail: string;
+    createdBy: string;
+    donorName?: string;
     notes?: string;
     pin?: string;
     pickupPin?: string;

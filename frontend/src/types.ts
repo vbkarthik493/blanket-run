@@ -65,6 +65,9 @@ export interface DonationTimelineStep {
 
 export interface DonationRecord {
   id: string;
+  donorId?: string;
+  donorEmail?: string;
+  createdBy?: string;
   date: string;
   itemType: 'Blankets' | 'Jackets' | 'Sleeping Bags';
   quantity: number;

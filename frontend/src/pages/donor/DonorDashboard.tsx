@@ -17,7 +17,7 @@ import { Modal } from '../../components/Modal';
 export const DonorDashboard: React.FC = () => {
   const {
     donorProfile,
-    donations,
+    donorDonations,
     hubs,
     setView,
     registerDonation,
@@ -41,13 +41,14 @@ export const DonorDashboard: React.FC = () => {
     }
   }, [selectedDonateHubId, setSelectedDonateHubId]);
 
-  const totalDonations = donations.length + 14;
+  const totalDonations = donorDonations.length;
   const blanketsDonated =
-    donations.filter((d) => d.itemType === 'Blankets').reduce((acc, d) => acc + d.quantity, 0) + 32;
+    donorDonations.filter((d) => d.itemType === 'Blankets').reduce((acc, d) => acc + d.quantity, 0);
   const jacketsDonated =
-    donations.filter((d) => d.itemType === 'Jackets').reduce((acc, d) => acc + d.quantity, 0) + 14;
+    donorDonations.filter((d) => d.itemType === 'Jackets').reduce((acc, d) => acc + d.quantity, 0);
   const completedDeliveries =
-    donations.filter((d) => d.status === 'Delivered').length + 10;
+    donorDonations.filter((d) => d.status === 'Delivered').length;
+  const activeDonations = donorDonations.filter((donation) => donation.status !== 'Delivered');
 
   const firstName = donorProfile.fullName.split(' ')[0] || 'David';
 
@@ -241,7 +242,7 @@ export const DonorDashboard: React.FC = () => {
                 </button>
               </div>
               <div className="mb-5 space-y-3">
-                {donations.filter((donation) => donation.status !== 'Delivered').map((donation) => (
+                {activeDonations.map((donation) => (
                   <div
                     key={`pin-${donation.id}`}
                     className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#F0DCC9] bg-[#FFF8F2] p-4"
@@ -277,6 +278,16 @@ export const DonorDashboard: React.FC = () => {
                     </div>
                   </div>
                 ))}
+                {donorDonations.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-[#E2D6CB] px-4 py-6 text-center text-sm text-[#6B7280]">
+                    No donations yet. Register your first donation to see it here.
+                  </p>
+                )}
+                {donorDonations.length > 0 && activeDonations.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-[#E2D6CB] px-4 py-6 text-center text-sm text-[#6B7280]">
+                    No active donations right now.
+                  </p>
+                )}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -290,7 +301,7 @@ export const DonorDashboard: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F4ECE4] text-[13px]">
-                    {donations.slice(0, 4).map((d) => (
+                    {donorDonations.slice(0, 4).map((d) => (
                       <tr key={d.id} className="hover:bg-[#FFF9F4] transition-colors">
                         <td className="py-3 pr-3 font-mono font-medium text-[#152033] tabular-nums">
                           {d.id}
@@ -303,6 +314,13 @@ export const DonorDashboard: React.FC = () => {
                         </td>
                       </tr>
                     ))}
+                    {donorDonations.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-sm text-[#6B7280]">
+                          No donations yet.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
